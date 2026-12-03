@@ -249,3 +249,36 @@ test('iş emri talebi: personel açar, yönetici onaylar → iş emri istasyonda
   assert.equal(mine.status, 'REDDEDILDI');
   assert.equal(mine.review_note, 'Stok yeterli');
 });
+
+test('istasyonda iş emri ÜRÜN olarak tek kart düşer; ürün adedi parçalara dağıtılır, fire parçaya yazılır', async () => {
+  const p = (await call('admin', 'GET', '/api/products')).body.find(x => x.sku === 'KN-ELIT-100-BYZ');
+  const { body: { id } } = await call('planlama', 'POST', '/api/work-orders', { product_id: p.id, qty: 4, priority: 1 });
+  let q = (await call('ebatlama', 'GET', '/api/stations/EBATLAMA/queue')).body;
+  const job = q.jobs.find(j => j.wo_id === id);
+  assert.ok(job, 'iş emri ebatlamada tek kart olarak görünmeli');
+  assert.equal(q.jobs.filter(j => j.wo_id === id).length, 1);
+  assert.equal(job.parts.length, 5, 'Elit konsolun 5 parça çeşidi kartın içinde');
+  assert.equal(job.ready_sets, 4);
+  // başka istasyonun operatörü bu işi başlatamaz
+  assert.equal((await call('bantlama', 'POST', `/api/work-orders/${id}/station/EBATLAMA/start`)).status, 403);
+  assert.equal((await call('ebatlama', 'POST', `/api/work-orders/${id}/station/EBATLAMA/start`)).status, 200);
+  // 4 ürün tamamlandı; "Konsol Yan" parçasından 1 fire (8 yan parçanın 7'si sağlam)
+  const yan = job.parts.find(x => x.part_code === 'ELIT-YAN-BYZ');
+  const lines = job.parts.map(x => ({ step_id: x.step_id, qty_done: x === yan ? 7 : 4 * x.part_qty, qty_scrap: x === yan ? 1 : 0, scrap_reason: x === yan ? 'Yüzey çiziği/darbe' : null }));
+  // fire nedeni olmadan reddedilir ve hiçbir şey kaydedilmez
+  const bad = await call('ebatlama', 'POST', `/api/work-orders/${id}/station/EBATLAMA/complete`, { lines: lines.map(l => ({ ...l, scrap_reason: null })) });
+  assert.equal(bad.status, 400);
+  assert.equal((await call('admin', 'GET', `/api/work-orders/${id}`)).body.steps.filter(s => s.station_code === 'EBATLAMA').reduce((a, s) => a + s.qty_done, 0), 0);
+  const ok = await call('ebatlama', 'POST', `/api/work-orders/${id}/station/EBATLAMA/complete`, { lines, note: 'sol yan çizildi' });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const wo = (await call('admin', 'GET', `/api/work-orders/${id}`)).body;
+  const yanStep = wo.steps.find(s => s.part_code === 'ELIT-YAN-BYZ' && s.station_code === 'EBATLAMA');
+  assert.equal(yanStep.qty_done, 7); assert.equal(yanStep.qty_scrap, 1);
+  assert.ok(wo.logs.some(l => l.action === 'FIRE' && /ELIT-YAN-BYZ/.test(l.note) && /sol yan çizildi/.test(l.note)), 'fire kaydında parça ve açıklama yazmalı');
+  // ebatlamada bu iş emri için iş kalmadı; bantlamada tek kart olarak görünür
+  q = (await call('ebatlama', 'GET', '/api/stations/EBATLAMA/queue')).body;
+  assert.ok(!q.jobs.some(j => j.wo_id === id));
+  const bq = (await call('bantlama', 'GET', '/api/stations/BANTLAMA/queue')).body;
+  assert.equal(bq.jobs.filter(j => j.wo_id === id).length, 1);
+  assert.equal(bq.jobs.find(j => j.wo_id === id).ready_sets, 3, 'yan parçadaki fire yüzünden bantlamada 3 tam set var');
+});

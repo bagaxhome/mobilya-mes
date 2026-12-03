@@ -279,10 +279,12 @@ function createApp(db, { factory = process.env.FABRIKA_ADI || '[FABRİKA ADI]' }
     const today = db.prepare(`SELECT action, SUM(qty) q FROM station_logs WHERE station_code=? AND created_at>=? GROUP BY action`).all(st.code, t0);
     const logs = db.prepare(`SELECT l.*, w.wo_no, u.full_name FROM station_logs l LEFT JOIN work_orders w ON w.id=l.work_order_id
       LEFT JOIN users u ON u.id=l.user_id WHERE l.station_code=? ORDER BY l.id DESC LIMIT 25`).all(st.code);
-    res.json({ station: st, ...prod.stationQueue(db, st.code), logs,
+    res.json({ station: st, ...prod.stationQueue(db, st.code), ...prod.stationJobs(db, st.code), logs,
       today: { done: today.find(t => t.action === 'TAMAMLA')?.q || 0, scrap: today.find(t => t.action === 'FIRE')?.q || 0 } });
   });
   app.post('/api/stations/:code/status', stationGuard, (req, res) => { prod.setStationStatus(db, req.user, req.params.code, req.body.status, req.body.note); res.json({ ok: true }); });
+  app.post('/api/work-orders/:id/station/:code/start', stationGuard, (req, res) => res.json(prod.startStationJob(db, req.user, +req.params.id, req.params.code)));
+  app.post('/api/work-orders/:id/station/:code/complete', stationGuard, (req, res) => res.json(prod.completeStationJob(db, req.user, +req.params.id, req.params.code, req.body)));
   app.post('/api/steps/:id/start', (req, res) => res.json(prod.startStep(db, req.user, +req.params.id)));
   app.post('/api/steps/:id/complete', (req, res) => res.json(prod.completeStep(db, req.user, +req.params.id, req.body)));
 

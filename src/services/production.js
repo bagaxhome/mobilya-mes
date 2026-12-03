@@ -336,6 +336,82 @@ function stationQueue(db, code) {
 }
 
 /**
+ * ÜRÜN BAZLI İSTASYON İŞLERİ (operatör ekranı)
+ * Bir iş emrinin bu istasyondaki tüm parça adımları tek kart olarak gösterilir (ör. "KOM_1 × 10").
+ * Operatör tamamlanan ÜRÜN (set) adedini girer; sistem her parçaya "set × ürün başına adet" kadar dağıtır.
+ * Fire, hangi parçadan kaç adet olduğu seçilerek bildirilir.
+ */
+function stationJobs(db, code) {
+  const { ready, upcoming } = stationQueue(db, code);
+  const map = new Map();
+  for (const it of [...ready, ...upcoming]) {
+    if (it.is_pack) continue;
+    if (!map.has(it.wo_id)) {
+      map.set(it.wo_id, { wo_id: it.wo_id, wo_no: it.wo_no, sku: it.sku, product_name: it.product_name, color: it.color, dimensions: it.dimensions,
+        priority: it.priority, due_date: it.due_date, wo_qty: it.wo_qty, parts: [] });
+    }
+    map.get(it.wo_id).parts.push({ step_id: it.step_id, part_id: null, part_code: it.part_code, part_name: it.part_name, part_qty: it.part_qty,
+      length_mm: it.length_mm, width_mm: it.width_mm, edges: it.edges, hole: it.hole, pending: it.pending, done: it.done, scrap: it.scrap,
+      input: it.input, upstream: it.upstream, started: it.started, prev_station: it.prev_station, next_station: it.next_station, materials: it.materials });
+  }
+  const jobs = [...map.values()].map(j => {
+    const active = j.parts.filter(p => p.pending > 0 || p.upstream > 0);
+    const sets = active.length ? Math.min(...active.map(p => Math.floor(p.pending / p.part_qty))) : 0;
+    const pending = j.parts.reduce((a, p) => a + p.pending, 0);
+    const done_sets = Math.min(...j.parts.map(p => Math.floor(p.done / p.part_qty)));
+    return { ...j, ready_sets: sets, pending_parts: pending, done_sets, started: j.parts.some(p => p.started),
+      upstream_parts: j.parts.reduce((a, p) => a + p.upstream, 0), is_ready: pending > 0 };
+  });
+  const order = (a, b) => a.priority - b.priority || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')) || a.wo_id - b.wo_id;
+  return { jobs: jobs.filter(j => j.is_ready).sort(order), upcoming_jobs: jobs.filter(j => !j.is_ready).sort(order) };
+}
+
+function stepsAtStation(db, woId, code) {
+  const wo = getWo(db, woId);
+  return { wo, steps: withFlow(wo, stepsOf(db, wo.id)).filter(s => s.station_code === code && !s.is_pack) };
+}
+
+/** İş emrinin bu istasyondaki tüm parça işlerini başlatır. */
+function startStationJob(db, user, woId, code) {
+  return db.transaction(() => {
+    assertStationAccess(user, code);
+    const { steps } = stepsAtStation(db, woId, code);
+    const startable = steps.filter(s => s.pending > 0 && !s.started_at);
+    if (!steps.some(s => s.pending > 0)) throw new AppError('Bu istasyonda işlenecek parça henüz gelmedi.');
+    for (const s of startable) startStep(db, user, s.id);
+    return { started: startable.length };
+  })();
+}
+
+/**
+ * Ürün bazlı tamamlama. lines: [{ step_id, qty_done, qty_scrap, scrap_reason }] (parça adedi).
+ * Hepsi tek işlemde; biri hatalıysa hiçbiri kaydedilmez.
+ */
+function completeStationJob(db, user, woId, code, { lines = [], note = null } = {}) {
+  return db.transaction(() => {
+    assertStationAccess(user, code);
+    const { wo, steps } = stepsAtStation(db, woId, code);
+    const byId = new Map(steps.map(s => [s.id, s]));
+    let total = 0;
+    const result = [];
+    for (const l of lines) {
+      const s = byId.get(+l.step_id);
+      if (!s) throw new AppError('Parça satırı bu iş emrine/istasyona ait değil.');
+      const done = toInt(l.qty_done || 0, `${s.part_code || 'Parça'} sağlam adet`, { min: 0 });
+      const scrap = toInt(l.qty_scrap || 0, `${s.part_code || 'Parça'} fire adedi`, { min: 0 });
+      if (!done && !scrap) continue;
+      if (scrap && !l.scrap_reason) throw new AppError(`${s.part_code || 'Parça'} ${s.part_name || ''}: fire nedeni seçilmelidir.`);
+      if (!s.started_at) startStep(db, user, s.id);
+      completeStep(db, user, s.id, { qty_done: done, qty_scrap: scrap, scrap_reason: l.scrap_reason || null, note });
+      total += done + scrap;
+      result.push({ part: s.part_code, done, scrap });
+    }
+    if (!total) throw new AppError('Tamamlanan veya fire bildirilen adet girilmedi.');
+    return { wo_no: wo.wo_no, lines: result };
+  })();
+}
+
+/**
  * Ürün adedi bazında "şu an nerede?" dağılımı. Bir ürün, en geride kalan parçasının
  * bulunduğu aşamada sayılır. Döner: { PLANLANDI, EBATLAMA, BANTLAMA, CNC, PAKETLEME }
  */
@@ -380,5 +456,5 @@ function pipelineByProduct(db, productId) {
 const round = n => Math.round(n * 10000) / 10000;
 const fmt = n => n.toLocaleString('tr-TR', { maximumFractionDigits: 2 });
 
-module.exports = { createWorkOrder, startStep, completeStep, cancelWorkOrder, addExtraParts, setStationStatus, stationQueue, pipelineByProduct,
+module.exports = { stationJobs, startStationJob, completeStationJob, createWorkOrder, startStep, completeStep, cancelWorkOrder, addExtraParts, setStationStatus, stationQueue, pipelineByProduct,
   withFlow, stepsOf, getWo, kitStatus, unitStages, edgeText, SCRAP_REASONS };
