@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mobilya MES — Üretim, Stok ve Sevkiyat</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar" hidden>
+      <div class="brand"><span class="logo">▦</span><div><b id="factoryName">MES</b><small>Üretim Yürütme Sistemi</small></div></div>
+      <nav id="nav"></nav>
+      <div class="me" id="me"></div>
+    </aside>
+    <main>
+      <header id="topbar" hidden>
+        <button class="icon-btn" id="menuBtn" aria-label="Menü">☰</button>
+        <h1 id="pageTitle"></h1>
+        <div class="clock" id="clock"></div>
+      </header>
+      <section id="view"></section>
+    </main>
+  </div>
+  <div id="modalRoot"></div>
+  <div id="toasts" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
