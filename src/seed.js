@@ -116,8 +116,16 @@ function createUsers(db, list) {
   return u;
 }
 
-/** Boş kurulum: yalnızca yönetici hesabı. */
-function seedEmpty(db) { createUsers(db, [USERS[0]]); }
+/**
+ * Boş kurulum: yalnızca yönetici hesabı.
+ * ADMIN_PASSWORD ortam değişkeni verilmişse (ör. internette yayınlanan sunucu) yönetici şifresi odur,
+ * yoksa örnek şifre (admin123) kullanılır.
+ */
+function seedEmpty(db, adminPassword = process.env.ADMIN_PASSWORD) {
+  const admin = [...USERS[0]];
+  if (adminPassword) admin[4] = String(adminPassword);
+  createUsers(db, [admin]);
+}
 
 function seed(db) {
   const u = createUsers(db, USERS);

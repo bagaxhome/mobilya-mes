@@ -18,6 +18,12 @@ npm test          # uçtan uca API testleri (6 senaryo)
 | `PORT` | `3000` | HTTP portu |
 | `FABRIKA_ADI` | `[FABRİKA ADI]` | Arayüz, rapor ve etiketlerde görünen fabrika adı |
 | `DB_FILE` | `data/mes.db` | SQLite veritabanı dosyası (yedekleme için bu dosyayı kopyalamanız yeterli) |
+| `ADMIN_PASSWORD` | — | Boş veritabanı ilk açıldığında `admin` kullanıcısının şifresi (verilmezse `admin123`) |
+| `TRUST_PROXY` | — | Bulut barındırmada (Render vb.) `1`: yük dengeleyicinin ilettiği gerçek istemci IP'si kullanılır |
+
+**İnternette yayınlama (Render):** Render'da *New → Blueprint* deyip bu depoyu seçin; `render.yaml` hizmeti kurar ve
+`ADMIN_PASSWORD` ile `FABRIKA_ADI` değerlerini sorar. Ücretsiz planda kalıcı disk yoktur: her yeniden başlatmada veritabanı
+sıfırlanır. Kalıcı veri için `render.yaml` içindeki açıklamaya göre ücretli plan + disk kullanın.
 
 **Örnek kullanıcılar** (ilk kurulumda oluşur — canlıya geçmeden şifreleri değiştirin):
 
