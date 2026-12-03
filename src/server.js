@@ -25,7 +25,9 @@ function createApp(db, { factory = process.env.FABRIKA_ADI || '[FABRİKA ADI]' }
   const app = express();
   app.disable('x-powered-by');
   // nginx / cPanel (Passenger) gibi aynı makinedeki ters vekilin ilettiği gerçek IP'yi kullan
-  app.set('trust proxy', 'loopback');
+  // Render gibi bulut barındırmada TRUST_PROXY=1 verilir: önündeki yük dengeleyicinin ilettiği IP kullanılır
+  const tp = process.env.TRUST_PROXY;
+  app.set('trust proxy', tp ? (/^\d+$/.test(tp) ? Number(tp) : tp) : 'loopback');
   app.use(express.json({ limit: '2mb' }));
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' });
@@ -409,7 +411,9 @@ function start() {
   const db = openDb();
   if (!db.prepare('SELECT COUNT(*) c FROM users').get().c) {
     require('./seed').seedEmpty(db);
-    console.log('Yeni (boş) veritabanı oluşturuldu. Giriş: admin / admin123 — ilk girişte şifreyi değiştirin. Örnek veri için: npm run seed');
+    console.log(process.env.ADMIN_PASSWORD
+      ? 'Yeni (boş) veritabanı oluşturuldu. Giriş: admin / (ADMIN_PASSWORD ortam değişkenindeki şifre).'
+      : 'Yeni (boş) veritabanı oluşturuldu. Giriş: admin / admin123 — ilk girişte şifreyi değiştirin. Örnek veri için: npm run seed');
   }
   const port = process.env.PORT || 3000;
   return createApp(db).listen(port, () => console.log(`Mobilya MES çalışıyor: port ${port}`));

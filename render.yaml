@@ -1,0 +1,27 @@
+# Render (render.com) kurulum dosyası — "New → Blueprint" ile bu depo seçilince hizmet otomatik oluşturulur.
+# Ücretsiz plan: 15 dk kullanılmayınca uyur; kalıcı disk YOKTUR (her yeniden başlatma/yayında veritabanı sıfırlanır).
+# Verilerin kalıcı olması için: plan: starter + aşağıdaki "disk" bölümünü açın ve DB_FILE=/var/data/mes.db yapın.
+services:
+  - type: web
+    name: mobilya-mes
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --omit=optional
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22.23.5"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ADMIN_PASSWORD
+        sync: false   # Render kurulumda sorar: "admin" kullanıcısının şifresi
+      - key: FABRIKA_ADI
+        sync: false   # Render kurulumda sorar: ekranlarda görünecek fabrika adı
+      # - key: DB_FILE
+      #   value: /var/data/mes.db
+    # disk:
+    #   name: mes-veri
+    #   mountPath: /var/data
+    #   sizeGB: 1
