@@ -252,6 +252,25 @@ Yönetici ──Onayla (adet/öncelik/termin düzeltilebilir)──> ONAYLANDI �
 - Yönetici menüsünde ve panelde **onay bekleyen talep sayısı** gösterilir. Onaylanan iş emrinin notunda talep no, bölüm, talep eden ve gerekçe yer alır.
 - Tüm adımlar denetim izine yazılır (`TALEP_OLUSTUR`, `TALEP_ONAYLA`, `TALEP_REDDET`, `TALEP_GERI_CEK`). Tablo: `work_order_requests`.
 
+### 2.6 Personel, Makine Başındakiler ve Devamsızlık Takibi
+
+Menüde **Personel** bölümü (Yönetici ve Planlama):
+
+- **Personel Listesi** — her bölüm/birim için personel (ad soyad, sicil no, görev, telefon, işe giriş, başında çalıştığı makine).
+  Bölümler: üretim istasyonları (Ebatlama, Kenar Bantlama, CNC, Paketleme) + Depo & Sevkiyat, Üretim Planlama, İdari / Yönetim.
+  Yönetici **+ Yeni Bölüm** ile birim ekleyebilir (ör. Montaj). İşten ayrılan personel silinmez, *Ayrıldı* yapılır (geçmiş kayıtlar korunur).
+- **Makine Başındakiler** — her makinenin kartında başında çalışan kişiler ve seçilen günkü devam durumları.
+  Başındaki herkes izinli/raporlu/gelmedi ise kart **"Makine başı boş"** uyarısı verir. *Düzenle / Personel Ata* ile kişiler topluca atanır
+  (bir kişi tek makineye atanır; bir makinede birden çok kişi olabilir). İlk kurulumda her istasyona birer makine açılır (EBT-01, BNT-01, CNC-01, PKT-01);
+  adları değiştirilebilir, yenileri eklenebilir. İstasyon ekranının üstünde de o istasyonun makineleri ve başındakiler görünür.
+- **Devamsızlık Takibi**
+  - *Günlük Yoklama*: gün ve birim seçilir, her kişi için **Geldi / Geç geldi / Yarım gün / İzinli / Raporlu / Gelmedi** işaretlenir, not yazılabilir.
+    "Boş olanları Geldi yap" ile hızlı yoklama; seçili duruma tekrar tıklamak işareti kaldırır. Gün başına kişi başı tek kayıt tutulur (yeniden kaydetmek günceller).
+  - *Devamsızlık Özeti*: tarih aralığı ve birim bazında kişi başı gün sayıları; **Devamsız gün = İzinli + Raporlu + Gelmedi**.
+    İsme tıklayınca kişinin günlük geçmişi açılır (Personel Listesi → *Devam Geçmişi* ile de).
+- Tablolar: `departments`, `machines`, `personnel`, `attendance`. Mevcut veritabanlarına uygulama açılışında otomatik eklenir, eski veriler değişmez.
+  Denetim izi: `PERSONEL_OLUSTUR`, `PERSONEL_GUNCELLE`, `MAKINE_OLUSTUR`, `MAKINE_GUNCELLE`, `BOLUM_OLUSTUR`, `DEVAMSIZLIK_KAYDET`.
+
 ### 2.4 Hata Yönetimi ve Doğrulamalar
 
 | Durum | Sistem davranışı |
@@ -277,7 +296,7 @@ mobilya-mes/
 │  ├─ audit.js             Hash zincirli denetim izi + doğrulama
 │  ├─ auth.js / errors.js  Şifre özeti (scrypt) / Türkçe doğrulama yardımcıları
 │  ├─ seed.js              Örnek veri + ornek/ Excel dosyaları
-│  └─ services/            production, warehouse, excel, reconcile, reports
+│  └─ services/            production, warehouse, excel, reconcile, reports, personnel
 ├─ public/                 index.html, app.js, style.css (SPA)
 ├─ assets/fonts/           DejaVu Sans (PDF'te Türkçe karakter; lisans dosyası ekli)
 ├─ ornek/                  ornek_gunluk_sevk_listesi.xlsx / .csv, hatali_kolon_ornegi.xlsx
@@ -310,6 +329,11 @@ ve minimum stok altına düşmüş bir hammadde (panel uyarısı).
 | GET | `/api/reconciliations/:id/export.xlsx`, `export.pdf`, `priority.xlsx` | Raporlar |
 | GET | `/api/templates/sevk-listesi.xlsx`, `/api/export/shipments.xlsx`, `/api/export/stock.xlsx` | Şablon ve dışa aktarımlar |
 | GET | `/api/audit`, `/api/audit/verify` | Denetim izi ve bütünlük doğrulaması |
+| GET/POST | `/api/departments` | Bölümler / birimler |
+| GET/POST/PUT | `/api/machines` (`?department=&date=`) | Makineler + başındaki personel ve günlük durumları |
+| GET/POST/PUT | `/api/personnel`, `/api/personnel/:id/attendance` | Personel listesi, kişinin devam geçmişi |
+| GET/POST | `/api/attendance?date=&department=` | Günlük yoklama (toplu kayıt: `{date, entries:[{personnel_id,status,note}]}`) |
+| GET | `/api/attendance/summary?from=&to=&department=` | Tarih aralığı devamsızlık özeti |
 
 ### Rol yetkileri
 
@@ -323,6 +347,7 @@ ve minimum stok altına düşmüş bir hammadde (panel uyarısı).
 | Excel mutabakatı, sevk emri | ✔ | ✔ | – | ✔ |
 | Mutabakattan iş emri | ✔ | ✔ | – | – |
 | Denetim izi | ✔ (+doğrulama) | ✔ | – | – |
+| Personel, makine ataması, devamsızlık | ✔ | ✔ | makine başındakileri görür | – |
 | Kullanıcı yönetimi | ✔ | – | – | – |
 
 ---

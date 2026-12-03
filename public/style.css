@@ -88,6 +88,11 @@ tr.r-HAZIR { background: var(--ok-bg); } tr.r-KISMI { background: var(--warn-bg)
 .tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 10px 14px; }
 .tabs button.active { border-bottom-color: var(--pri); color: var(--pri); font-weight: 600; }
 
+/* Devamsızlık: durum seçici */
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.seg button { padding: 5px 9px; font-size: 12px; border-radius: 99px; }
+.seg button.on { font-weight: 700; border-color: currentColor; }
+
 /* İstasyon */
 .station-head { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .station-head .name { font-size: 22px; font-weight: 700; }

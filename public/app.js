@@ -119,6 +119,10 @@ const ROUTES = [
   { path: 'siparisler', title: 'Siparişler', icon: '🧾', roles: ['YONETICI', 'PLANLAMA', 'DEPO'], render: pageOrders },
   { path: 'sevkiyat', title: 'Kargo / Sevkiyat', icon: '🚚', roles: ['YONETICI', 'PLANLAMA', 'DEPO'], render: pageShipments },
   { path: 'mutabakat', title: 'Günlük Excel Mutabakatı', icon: '📑', roles: ['YONETICI', 'PLANLAMA', 'DEPO'], render: pageReconcile },
+  { sec: 'Personel' },
+  { path: 'personel', title: 'Personel Listesi', icon: '🧑‍🔧', roles: ['YONETICI', 'PLANLAMA'], render: pagePersonnel },
+  { path: 'makineler', title: 'Makine Başındakiler', icon: '🏭', roles: ['YONETICI', 'PLANLAMA'], render: pageMachines },
+  { path: 'devamsizlik', title: 'Devamsızlık Takibi', icon: '📅', roles: ['YONETICI', 'PLANLAMA'], render: pageAttendance },
   { sec: 'Sistem' },
   { path: 'denetim', title: 'Denetim İzi', icon: '🛡', roles: ['YONETICI', 'PLANLAMA'], render: pageAudit },
   { path: 'kullanicilar', title: 'Kullanıcılar', icon: '👥', roles: ['YONETICI'], render: pageUsers },
@@ -438,7 +442,7 @@ async function pageStation(code) {
   const view = $('#view');
   let filter = '';
   const load = async () => {
-    const d = await GET(`/api/stations/${code}/queue`);
+    const [d, machines] = await Promise.all([GET(`/api/stations/${code}/queue`), GET(`/api/machines?department=${code}&date=${todayYmd()}`).catch(() => [])]);
     const st = d.station;
     const isPack = code === 'PAKETLEME';
     const match = j => !filter || j.wo_no.toUpperCase() === filter || j.sku.toUpperCase() === filter || (j.part_code || '').toUpperCase() === filter;
@@ -454,6 +458,7 @@ async function pageStation(code) {
       <div class="kpi" style="min-width:120px"><div class="v">${isPack ? d.ready.reduce((a, r) => a + r.pending, 0) : d.jobs.length}</div><div class="l">${isPack ? 'Bekleyen set' : 'Bekleyen iş emri'}</div></div>
       <button id="stStatus">⚙ İstasyon Durumu</button>${S.user.role === 'OPERATOR' ? '<button class="pri" id="newReq">📝 İş Emri Talebi</button>' : ''}
     </div>
+    ${machines.length ? `<div class="card row small">${machines.map(machineChip).join('')}</div>` : ''}
     ${st.status !== 'AKTIF' ? `<div class="alert bad">İstasyon "${esc(LBL.station[st.status][0])}" durumunda. İş başlatmak için durumu Aktif yapın.</div>` : ''}
     <div class="card row"><input class="scan" id="scan" placeholder="🔍 İş emri no veya ürün kodu okutun / yazın (Enter)" style="flex:1" value="${esc(filter)}">${filter ? '<button id="clr">Filtreyi Temizle</button>' : ''}</div>
     <h2>İşlenebilir İşler (${ready.length})</h2>
@@ -1278,6 +1283,216 @@ async function pageAudit(view) {
     $('#vr').innerHTML = v.ok ? `<div class="alert ok" style="margin-top:10px">✔ Zincir sağlam: ${v.count} kayıt doğrulandı.</div>` : `<div class="alert bad" style="margin-top:10px">✖ Zincir ${v.brokenAt} numaralı kayıtta bozulmuş! Veritabanı dışarıdan değiştirilmiş olabilir.</div>`;
   };
   await load();
+}
+
+// ============ PERSONEL / MAKİNE / DEVAMSIZLIK ============
+const ATT = { GELDI: ['Geldi', 'b-ok'], GEC_GELDI: ['Geç geldi', 'b-warn'], YARIM_GUN: ['Yarım gün', 'b-warn'], IZINLI: ['İzinli', 'b-pri'], RAPORLU: ['Raporlu', 'b-pri'], GELMEDI: ['Gelmedi', 'b-bad'] };
+const ATT_ABSENT = ['IZINLI', 'RAPORLU', 'GELMEDI'];
+const attBadge = s => (s ? `<span class="badge ${ATT[s][1]}">${ATT[s][0]}</span>` : '<span class="badge">İşaretlenmedi</span>');
+const depOptions = (sel = '', all = 'Tüm bölümler') => `${all !== null ? `<option value="">${esc(all)}</option>` : ''}${S.meta.departments.map(d => `<option value="${esc(d.code)}" ${d.code === sel ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}`;
+const depName = c => S.meta.departments.find(d => d.code === c)?.name || c;
+const firstOfMonth = () => todayYmd().slice(0, 8) + '01';
+
+/** İstasyon ekranı ve makine kartı için: makine + başındakiler (bugünkü durumla). */
+function machineChip(m) {
+  const ops = m.operators.length
+    ? m.operators.map(o => `<span class="nowrap">${esc(o.full_name)} ${o.att_status ? attBadge(o.att_status) : ''}</span>`).join(' · ')
+    : '<span class="muted">kimse atanmadı</span>';
+  return `<span>🏭 <b>${esc(m.name)}</b>: ${ops}${m.unattended ? ' <span class="badge b-bad">Makine başı boş</span>' : ''}</span>`;
+}
+
+async function pagePersonnel(view) {
+  let dep = '', q = '', showPassive = false;
+  const isAdmin = S.user.role === 'YONETICI';
+  view.innerHTML = `<div class="card"><div class="row">
+      <select id="pd">${depOptions()}</select><input id="pq" placeholder="Ad, sicil no veya görev ara…" style="width:240px">
+      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="pp"> Ayrılanları da göster</label>
+      <span class="spacer"></span>${isAdmin ? '<button id="nd">+ Yeni Bölüm</button>' : ''}<button class="pri" id="np">+ Yeni Personel</button></div></div>
+    <div id="pl"></div>`;
+  const load = async () => {
+    const [rows, deps] = await Promise.all([GET(`/api/personnel?department=${encodeURIComponent(dep)}&q=${encodeURIComponent(q)}${showPassive ? '' : '&active=1'}`), GET('/api/departments')]);
+    const groups = deps.filter(d => !dep || d.code === dep).map(d => ({ d, rows: rows.filter(r => r.department_code === d.code) })).filter(g => g.rows.length || (!q && g.d.active));
+    $('#pl').innerHTML = groups.map(({ d, rows: rs }) => `<div class="card"><h3>${esc(d.name)} <span class="muted small">— ${d.personnel_count} aktif personel${d.machine_count ? `, ${d.machine_count} makine` : ''}</span></h3>
+      ${rs.length ? `<table><thead><tr><th>Ad Soyad</th><th>Sicil No</th><th>Görev</th><th>Makine (başında çalıştığı)</th><th>Telefon</th><th>İşe giriş</th><th>Durum</th><th></th></tr></thead><tbody>
+      ${rs.map(p => `<tr${p.active ? '' : ' class="muted"'}><td><b>${esc(p.full_name)}</b></td><td class="mono">${esc(p.sicil_no || '')}</td><td>${esc(p.title || '')}</td>
+        <td>${p.machine_name ? `${esc(p.machine_name)} <span class="muted small mono">${esc(p.machine_code)}</span>` : '<span class="muted">—</span>'}</td>
+        <td>${esc(p.phone || '')}</td><td>${fmtD(p.start_date)}</td><td>${p.active ? '<span class="badge b-ok">Çalışıyor</span>' : '<span class="badge">Ayrıldı</span>'}</td>
+        <td class="nowrap"><button data-ed="${p.id}">Düzenle</button> <button data-hi="${p.id}">Devam Geçmişi</button></td></tr>`).join('')}</tbody></table>`
+        : '<p class="muted">Bu bölümde personel yok.</p>'}</div>`).join('') || '<div class="card"><p class="muted">Kayıt bulunamadı.</p></div>';
+    $$('[data-ed]').forEach(b => b.onclick = () => personnelEditor(rows.find(p => p.id == b.dataset.ed), load));
+    $$('[data-hi]').forEach(b => b.onclick = () => attendanceHistory(rows.find(p => p.id == b.dataset.hi)));
+  };
+  $('#pd').onchange = e => { dep = e.target.value; load(); };
+  $('#pq').oninput = debounce(e => { q = e.target.value.trim(); load(); });
+  $('#pp').onchange = e => { showPassive = e.target.checked; load(); };
+  $('#np').onclick = () => personnelEditor({ department_code: dep }, load);
+  if ($('#nd')) $('#nd').onclick = () => modal('Yeni Bölüm / Birim', `<div class="form"><label><span class="req">Bölüm adı</span><input name="name" placeholder="ör. Montaj"></label>
+      <label><span class="req">Bölüm kodu</span><input name="code" placeholder="ör. MONTAJ"></label></div>`,
+    { buttons: [{ text: 'Vazgeç' }, { text: 'Kaydet', cls: 'pri', onClick: async r => { await POST('/api/departments', formData(r)); S.meta = await GET('/api/meta'); toast('Bölüm eklendi.', 'ok'); router(); } }] });
+  await load();
+}
+
+async function personnelEditor(p, onSaved) {
+  const machines = await GET('/api/machines');
+  const isNew = !p.id;
+  const { root } = modal(isNew ? 'Yeni Personel' : `Personel: ${p.full_name}`, `<div class="form">
+    <label><span class="req">Ad soyad</span><input name="full_name" value="${esc(p.full_name || '')}"></label>
+    <label><span class="req">Bölüm</span><select name="department_code">${depOptions(p.department_code, '— seçin —')}</select></label>
+    <label>Sicil no<input name="sicil_no" value="${esc(p.sicil_no || '')}"></label>
+    <label>Görev<input name="title" value="${esc(p.title || '')}" placeholder="ör. Usta, Operatör, Yardımcı"></label>
+    <label>Başında çalıştığı makine<select name="machine_id"><option value="">— makine yok —</option>
+      ${machines.map(m => `<option value="${m.id}" ${m.id === p.machine_id ? 'selected' : ''}>${esc(m.department_name)} · ${esc(m.name)} (${esc(m.code)})</option>`).join('')}</select></label>
+    <label>Telefon<input name="phone" value="${esc(p.phone || '')}"></label>
+    <label>İşe giriş tarihi<input name="start_date" type="date" value="${esc(p.start_date || '')}"></label>
+    ${isNew ? '' : `<label>Durum<select name="active"><option value="1" ${p.active ? 'selected' : ''}>Çalışıyor</option><option value="0" ${p.active ? '' : 'selected'}>Ayrıldı (pasif)</option></select></label>`}
+    <label class="full">Not<input name="notes" value="${esc(p.notes || '')}"></label></div>`,
+  { buttons: [{ text: 'Vazgeç' }, { text: 'Kaydet', cls: 'pri', onClick: async r => {
+    const b = formData(r);
+    if (!isNew) b.active = b.active === '1';
+    await api(isNew ? 'POST' : 'PUT', isNew ? '/api/personnel' : `/api/personnel/${p.id}`, b);
+    toast('Personel kaydedildi.', 'ok'); onSaved();
+  } }] });
+  // Bölüm seçilince o bölümün makineleri üstte görünsün
+  const ds = $('[name=department_code]', root), ms = $('[name=machine_id]', root);
+  ds.onchange = () => { const opts = [...ms.options].slice(1); const dn = depName(ds.value); opts.sort((a, b) => (b.text.startsWith(dn) - a.text.startsWith(dn))).forEach(o => ms.appendChild(o)); };
+}
+
+async function attendanceHistory(p) {
+  const h = await GET(`/api/personnel/${p.id}/attendance?from=${todayYmd().slice(0, 4)}-01-01`);
+  const cnt = Object.fromEntries(Object.keys(ATT).map(k => [k, h.days.filter(d => d.status === k).length]));
+  modal(`Devam Geçmişi: ${p.full_name} (${new Date().getFullYear()})`, `<div class="row" style="margin-bottom:12px">${Object.keys(ATT).map(k => `${attBadge(k)} <b>${cnt[k]}</b>`).join(' &nbsp; ')}</div>
+    ${h.days.length ? `<div class="table-wrap"><table><thead><tr><th>Tarih</th><th>Durum</th><th>Not</th><th>Kaydeden</th></tr></thead><tbody>
+    ${h.days.map(d => `<tr><td class="nowrap">${fmtD(d.work_date)}</td><td>${attBadge(d.status)}</td><td>${esc(d.note || '')}</td><td class="small muted">${esc(d.recorded_by_name || '')} ${fmtDT(d.recorded_at)}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted">Bu yıl için kayıt yok.</p>'}`, { wide: true });
+}
+
+async function pageMachines(view) {
+  let date = todayYmd();
+  const load = async () => {
+    const [machines, deps] = await Promise.all([GET(`/api/machines?all=1&date=${date}`), GET('/api/departments')]);
+    const active = machines.filter(m => m.active);
+    const empty = active.filter(m => !m.operators.length).length, unatt = active.filter(m => m.unattended).length;
+    view.innerHTML = `<div class="card"><div class="row"><label>Gün<input type="date" id="md" value="${date}"></label>
+      <span class="spacer"></span><button class="pri" id="nm">+ Yeni Makine</button></div></div>
+      <div class="kpis">${kpi('Aktif makine', active.length)}${kpi('Personel atanmamış', empty, empty ? 'warn' : '')}${kpi('Başındaki herkes yok (izin/rapor/gelmedi)', unatt, unatt ? 'bad' : '')}</div>
+      <div class="jobs">${deps.flatMap(d => machines.filter(m => m.department_code === d.code)).map(m => `
+        <div class="job ${m.unattended ? 'p1' : !m.operators.length ? 'p2' : ''}" ${m.active ? '' : 'style="opacity:.55"'}>
+          <div class="small muted">${esc(m.department_name)}</div>
+          <div class="row"><span class="t">${esc(m.name)}</span><span class="mono small muted">${esc(m.code)}</span><span class="spacer"></span>${m.active ? '' : '<span class="badge">Pasif</span>'}${m.unattended ? '<span class="badge b-bad">Makine başı boş</span>' : ''}</div>
+          ${m.operators.length ? `<table><tbody>${m.operators.map(o => `<tr><td><b>${esc(o.full_name)}</b><div class="small muted">${esc(o.title || '')}</div></td><td class="right">${attBadge(o.att_status)}${o.att_note ? `<div class="small muted">${esc(o.att_note)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`
+            : '<p class="muted">Bu makineye personel atanmadı.</p>'}
+          ${m.notes ? `<div class="small muted">${esc(m.notes)}</div>` : ''}
+          <div><button data-me="${m.id}">Düzenle / Personel Ata</button></div>
+        </div>`).join('') || '<p class="muted">Henüz makine tanımlanmadı.</p>'}</div>`;
+    $('#md').onchange = e => { date = e.target.value || todayYmd(); load(); };
+    $('#nm').onclick = () => machineEditor({}, load);
+    $$('[data-me]').forEach(b => b.onclick = () => machineEditor(machines.find(m => m.id == b.dataset.me), load));
+  };
+  await load();
+}
+
+async function machineEditor(m, onSaved) {
+  const staff = await GET('/api/personnel?active=1');
+  const isNew = !m.id;
+  const assigned = new Set((m.operators || []).map(o => o.id));
+  const list = dep => staff.slice().sort((a, b) => (b.department_code === dep) - (a.department_code === dep) || a.full_name.localeCompare(b.full_name, 'tr'))
+    .map(p => `<label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:13px"><input type="checkbox" data-op="${p.id}" ${assigned.has(p.id) ? 'checked' : ''}>
+      <span>${esc(p.full_name)}<br><span class="muted small">${esc(p.department_name)}${p.machine_id && p.machine_id !== m.id ? ` · şu an: ${esc(p.machine_name)}` : ''}</span></span></label>`).join('');
+  const { root } = modal(isNew ? 'Yeni Makine' : `Makine: ${m.name}`, `<div class="form">
+    <label><span class="req">Makine adı</span><input name="name" value="${esc(m.name || '')}" placeholder="ör. Panel Ebatlama Makinesi 2"></label>
+    <label><span class="req">Makine kodu</span><input name="code" value="${esc(m.code || '')}" placeholder="ör. EBT-02"></label>
+    <label><span class="req">Bölüm</span><select name="department_code">${depOptions(m.department_code, '— seçin —')}</select></label>
+    ${isNew ? '' : `<label>Durum<select name="active"><option value="1" ${m.active ? 'selected' : ''}>Aktif</option><option value="0" ${m.active ? '' : 'selected'}>Pasif (kullanılmıyor)</option></select></label>`}
+    <label class="full">Not<input name="notes" value="${esc(m.notes || '')}"></label></div>
+    <h3 style="margin-top:16px">Makinenin başında çalışan personel</h3>
+    <p class="small muted">Bir kişi tek makineye atanır; başka makinedeki birini seçerseniz o makineden buraya geçer.</p>
+    <div id="ops" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px;max-height:300px;overflow:auto">${list(m.department_code)}</div>`,
+  { wide: true, buttons: [{ text: 'Vazgeç' }, { text: 'Kaydet', cls: 'pri', onClick: async r => {
+    const b = formData(r);
+    if (!isNew) b.active = b.active === '1';
+    b.operator_ids = $$('[data-op]', r).filter(x => x.checked).map(x => +x.dataset.op);
+    await api(isNew ? 'POST' : 'PUT', isNew ? '/api/machines' : `/api/machines/${m.id}`, b);
+    toast('Makine kaydedildi.', 'ok'); onSaved();
+  } }] });
+  $('[name=department_code]', root).onchange = e => {
+    $$('[data-op]', root).forEach(x => (x.checked ? assigned.add(+x.dataset.op) : assigned.delete(+x.dataset.op)));
+    $('#ops', root).innerHTML = list(e.target.value);
+  };
+}
+
+async function pageAttendance(view, params) {
+  let tab = params.get('tab') === 'ozet' ? 'ozet' : 'gun';
+  let date = todayYmd(), dep = '', from = firstOfMonth(), to = todayYmd();
+  const draw = () => {
+    view.innerHTML = `<div class="tabs"><button data-t="gun" class="${tab === 'gun' ? 'active' : ''}">📋 Günlük Yoklama</button><button data-t="ozet" class="${tab === 'ozet' ? 'active' : ''}">📊 Devamsızlık Özeti</button></div><div id="av"></div>`;
+    $$('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; draw(); });
+    return tab === 'gun' ? daily() : summary();
+  };
+  const daily = async () => {
+    const d = await GET(`/api/attendance?date=${date}&department=${encodeURIComponent(dep)}`);
+    const state = Object.fromEntries(d.rows.map(r => [r.personnel_id, { status: r.status || '', note: r.note || '' }]));
+    const orig = JSON.stringify(state);
+    const el = $('#av');
+    el.innerHTML = `<div class="card"><div class="row">
+        <button id="prev" title="Önceki gün">◀</button><input type="date" id="ad" value="${date}"><button id="next" title="Sonraki gün">▶</button>
+        <select id="adep">${depOptions(dep, 'Tüm birimler')}</select><span class="spacer"></span>
+        <button id="allok">Boş olanları "Geldi" yap</button><button class="pri" id="save">💾 Kaydet</button></div></div>
+      <div class="kpis">${kpi('Personel', d.total)}${Object.keys(ATT).map(k => kpi(ATT[k][0], d.counts[k], k === 'GELDI' ? 'ok' : ATT_ABSENT.includes(k) ? (d.counts[k] ? 'bad' : '') : (d.counts[k] ? 'warn' : ''))).join('')}${kpi('İşaretlenmedi', d.unmarked, d.unmarked ? 'warn' : '')}</div>
+      ${d.rows.length ? S.meta.departments.map(dp => { const rs = d.rows.filter(r => r.department_code === dp.code); return rs.length ? `<div class="card"><h3>${esc(dp.name)} <span class="muted small">(${rs.length})</span></h3>
+        <table><thead><tr><th>Ad Soyad</th><th>Makine</th><th>Durum</th><th>Not</th></tr></thead><tbody>
+        ${rs.map(r => `<tr><td><b>${esc(r.full_name)}</b><div class="small muted">${esc([r.sicil_no, r.title].filter(Boolean).join(' · '))}</div></td>
+          <td class="small">${esc(r.machine_name || '—')}</td>
+          <td><div class="seg" data-p="${r.personnel_id}">${Object.keys(ATT).map(k => `<button data-s="${k}" class="${state[r.personnel_id].status === k ? 'on ' + ATT[k][1] : ''}">${ATT[k][0]}</button>`).join('')}</div></td>
+          <td><input data-n="${r.personnel_id}" value="${esc(state[r.personnel_id].note)}" placeholder="Açıklama" style="width:100%;min-width:140px"></td></tr>`).join('')}
+        </tbody></table></div>` : ''; }).join('') : '<div class="card"><p class="muted">Bu gün/bölüm için personel yok. Önce "Personel Listesi"nden personel ekleyin.</p></div>'}`;
+    const paint = pid => $$(`[data-p="${pid}"] button`, el).forEach(b => { b.className = state[pid].status === b.dataset.s ? `on ${ATT[b.dataset.s][1]}` : ''; });
+    $$('.seg button', el).forEach(b => b.onclick = () => {
+      const pid = b.closest('.seg').dataset.p;
+      state[pid].status = state[pid].status === b.dataset.s ? '' : b.dataset.s;  // ikinci tıklama seçimi kaldırır
+      paint(pid);
+    });
+    $$('[data-n]', el).forEach(i => i.oninput = () => { state[i.dataset.n].note = i.value; });
+    const dirty = () => JSON.stringify(state) !== orig;
+    const go = async nd => {
+      if (dirty() && !(await confirmBox('Kaydedilmemiş değişiklik', 'Bu gün için yaptığınız işaretlemeler kaydedilmedi. Kaydetmeden devam edilsin mi?', 'Kaydetmeden devam et', 'warn'))) return daily();
+      nd(); daily();
+    };
+    const shift = n => { const x = new Date(`${date}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    $('#ad').onchange = e => go(() => { date = e.target.value || todayYmd(); });
+    $('#prev').onclick = () => go(() => { date = shift(-1); });
+    $('#next').onclick = () => go(() => { date = shift(1); });
+    $('#adep').onchange = e => go(() => { dep = e.target.value; });
+    $('#allok').onclick = () => Object.keys(state).forEach(pid => { if (!state[pid].status) { state[pid].status = 'GELDI'; paint(pid); } });
+    $('#save').onclick = e => {
+      const entries = Object.entries(state).filter(([pid, v]) => JSON.stringify(v) !== JSON.stringify(JSON.parse(orig)[pid])).map(([pid, v]) => ({ personnel_id: +pid, ...v }));
+      if (!entries.length) return toast('Değişiklik yok.');
+      act(e.currentTarget, () => POST('/api/attendance', { date, entries }), r => `${fmtD(date)} için ${r.count} kişinin durumu kaydedildi.`).then(daily).catch(() => {});
+    };
+  };
+  const summary = async () => {
+    const el = $('#av');
+    el.innerHTML = `<div class="card"><div class="row"><label>Başlangıç<input type="date" id="sf" value="${from}"></label><label>Bitiş<input type="date" id="st" value="${to}"></label>
+      <label>Bölüm<select id="sdep">${depOptions(dep, 'Tüm birimler')}</select></label></div></div><div id="sr"><p class="muted">Yükleniyor…</p></div>`;
+    const load = async () => {
+      try {
+        const s = await GET(`/api/attendance/summary?from=${from}&to=${to}&department=${encodeURIComponent(dep)}`);
+        const tot = Object.fromEntries(Object.keys(ATT).map(k => [k, s.rows.reduce((a, r) => a + r[k], 0)]));
+        $('#sr').innerHTML = `<div class="kpis">${Object.keys(ATT).map(k => kpi(`${ATT[k][0]} (gün)`, tot[k], ATT_ABSENT.includes(k) && tot[k] ? 'bad' : k === 'GELDI' ? 'ok' : '')).join('')}</div>
+          <div class="card"><p class="small muted">${fmtD(s.from)} – ${fmtD(s.to)} arası. "Devamsız gün" = İzinli + Raporlu + Gelmedi. İsme tıklayınca günlük geçmiş açılır.</p>
+          <div class="table-wrap"><table><thead><tr><th>Bölüm</th><th>Ad Soyad</th><th>Makine</th>${Object.keys(ATT).map(k => `<th class="num">${ATT[k][0]}</th>`).join('')}<th class="num">Devamsız gün</th><th class="num">İşaretli gün</th></tr></thead><tbody>
+          ${s.rows.map(r => `<tr${r.active ? '' : ' class="muted"'}><td>${esc(r.department_name)}</td><td><button class="link" data-h="${r.personnel_id}">${esc(r.full_name)}</button>${r.active ? '' : ' <span class="badge">Ayrıldı</span>'}</td>
+            <td class="small">${esc(r.machine_name || '')}</td>${Object.keys(ATT).map(k => `<td class="num">${r[k] ? (ATT_ABSENT.includes(k) || k === 'GEC_GELDI' ? `<span class="badge ${ATT[k][1]}">${r[k]}</span>` : r[k]) : '<span class="muted">0</span>'}</td>`).join('')}
+            <td class="num"><b>${r.absent_days}</b></td><td class="num">${r.marked}</td></tr>`).join('') || '<tr><td colspan="11" class="muted">Kayıt yok.</td></tr>'}
+          </tbody></table></div></div>`;
+        $$('[data-h]').forEach(b => b.onclick = () => attendanceHistory({ id: +b.dataset.h, full_name: b.textContent }));
+      } catch (e) { $('#sr').innerHTML = `<div class="alert bad">${esc(e.message)}</div>`; }
+    };
+    $('#sf').onchange = e => { from = e.target.value; load(); };
+    $('#st').onchange = e => { to = e.target.value; load(); };
+    $('#sdep').onchange = e => { dep = e.target.value; load(); };
+    await load();
+  };
+  await draw();
 }
 
 // ============ KULLANICILAR ============

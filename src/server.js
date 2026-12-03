@@ -18,6 +18,7 @@ const rp = require('./services/reports');
 const rq = require('./services/requests');
 const cat = require('./services/catalog');
 const ord = require('./services/orders');
+const per = require('./services/personnel');
 
 const ROLES = { YONETICI: 'Yönetici', PLANLAMA: 'Üretim Planlama', OPERATOR: 'İstasyon Operatörü', DEPO: 'Depo & Sevkiyat' };
 
@@ -82,7 +83,8 @@ function createApp(db, { factory = process.env.FABRIKA_ADI || '[FABRİKA ADI]' }
   });
 
   app.get('/api/meta', (req, res) => res.json({
-    factory, roles: ROLES, scrap_reasons: prod.SCRAP_REASONS, stage_labels: rc.STAGE_LABELS,
+    factory, roles: ROLES, scrap_reasons: prod.SCRAP_REASONS, attendance_statuses: per.ATT_STATUSES,
+    departments: db.prepare('SELECT * FROM departments WHERE active=1 ORDER BY seq, name').all(), stage_labels: rc.STAGE_LABELS,
     stations: db.prepare('SELECT * FROM stations ORDER BY seq').all(),
     locations: db.prepare('SELECT * FROM locations WHERE active=1 ORDER BY code').all(),
     carriers: db.prepare("SELECT DISTINCT carrier FROM shipments WHERE carrier<>'' ORDER BY carrier").all().map(r => r.carrier)
@@ -122,6 +124,21 @@ function createApp(db, { factory = process.env.FABRIKA_ADI || '[FABRİKA ADI]' }
     audit(db, req.user, 'KULLANICI_GUNCELLE', 'user', u.username, { active: b.active, password_reset: !!b.password });
     res.json({ ok: true });
   });
+
+  // ---------------- PERSONEL / MAKİNE / DEVAMSIZLIK ----------------
+  app.get('/api/departments', (req, res) => res.json(per.listDepartments(db)));
+  app.post('/api/departments', allow('YONETICI'), (req, res) => res.json({ code: per.createDepartment(db, req.user, req.body) }));
+  // Makine listesi herkese açık: istasyon ekranında "makine başında kim var" gösterilir
+  app.get('/api/machines', (req, res) => res.json(per.listMachines(db, { ...req.query, all: req.query.all === '1' && MGMT.includes(req.user.role) })));
+  app.post('/api/machines', allow(...MGMT), (req, res) => res.json({ id: per.saveMachine(db, req.user, req.body) }));
+  app.put('/api/machines/:id', allow(...MGMT), (req, res) => res.json({ id: per.saveMachine(db, req.user, req.body, +req.params.id) }));
+  app.get('/api/personnel', allow(...MGMT), (req, res) => res.json(per.listPersonnel(db, req.query)));
+  app.get('/api/personnel/:id/attendance', allow(...MGMT), (req, res) => res.json(per.personnelHistory(db, +req.params.id, req.query)));
+  app.post('/api/personnel', allow(...MGMT), (req, res) => res.json({ id: per.savePersonnel(db, req.user, req.body) }));
+  app.put('/api/personnel/:id', allow(...MGMT), (req, res) => res.json({ id: per.savePersonnel(db, req.user, req.body, +req.params.id) }));
+  app.get('/api/attendance', allow(...MGMT), (req, res) => res.json(per.dailyAttendance(db, req.query)));
+  app.post('/api/attendance', allow(...MGMT), (req, res) => res.json({ count: per.saveAttendance(db, req.user, req.body) }));
+  app.get('/api/attendance/summary', allow(...MGMT), (req, res) => res.json(per.attendanceSummary(db, req.query)));
 
   // ---------------- PANEL ----------------
   app.get('/api/dashboard', allow(...MGMT, 'DEPO'), (req, res) => res.json({ ...rp.dashboard(db), pending_requests: rq.pendingCount(db) }));
