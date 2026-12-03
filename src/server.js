@@ -46,7 +46,7 @@ function createApp(db, { factory = process.env.FABRIKA_ADI || '[FABRİKA ADI]' }
     const key = `${req.ip}|${username.toLowerCase()}`;
     const a = attempts.get(key) || { n: 0, until: 0 };
     if (a.until > Date.now()) throw new AppError('Çok fazla hatalı deneme. 5 dakika sonra tekrar deneyin.', 429);
-    const u = db.prepare('SELECT * FROM users WHERE username=? AND active=1').get(username);
+    const u = db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE AND active=1').get(username);
     if (!u || !checkPassword(String(req.body.password || ''), u.password_hash)) {
       a.n++; if (a.n >= 5) { a.until = Date.now() + 5 * 60e3; a.n = 0; }
       attempts.set(key, a);
