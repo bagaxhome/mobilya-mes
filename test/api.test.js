@@ -8,6 +8,8 @@ const { openDb } = require('../src/db');
 const { seed, writeSamples } = require('../src/seed');
 const { createApp } = require('../src/server');
 
+const os = require('os');
+const SAMPLES = fs.mkdtempSync(path.join(os.tmpdir(), 'mes-ornek-'));  // örnek dosyalar depoyu kirletmesin
 let server, base, db;
 const tokens = {};
 
@@ -29,7 +31,7 @@ async function upload(user, file, name = path.basename(file)) {
 test.before(async () => {
   db = openDb(':memory:');
   seed(db);
-  await writeSamples();
+  await writeSamples(SAMPLES);
   server = createApp(db, { factory: 'Test Mobilya' }).listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
   for (const [u, p] of [['admin', 'admin123'], ['depo', 'depo123'], ['ebatlama', 'ebat123'], ['bantlama', 'bant123'], ['cnc', 'cnc123'], ['paketleme', 'paket123'], ['planlama', 'planlama123']]) {
@@ -165,7 +167,7 @@ test('fabrika reçete Excel formatı içe aktarılır (sayfa = ürün)', async (
 });
 
 test('Excel mutabakatı: hazır / kısmi / yok / tanımsız ve istasyon dağılımı', async () => {
-  const r = await upload('depo', path.join(__dirname, '..', 'ornek', 'ornek_gunluk_sevk_listesi.xlsx'));
+  const r = await upload('depo', path.join(SAMPLES, 'ornek_gunluk_sevk_listesi.xlsx'));
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const rec = (await call('depo', 'GET', `/api/reconciliations/${r.body.id}`)).body;
   const by = sku => rec.lines.filter(l => l.sku === sku);
@@ -195,9 +197,9 @@ test('Excel mutabakatı: hazır / kısmi / yok / tanımsız ve istasyon dağıl�
 });
 
 test('CSV (noktalı virgül) ve hatalı kolon dosyası', async () => {
-  const ok = await upload('depo', path.join(__dirname, '..', 'ornek', 'ornek_gunluk_sevk_listesi.csv'));
+  const ok = await upload('depo', path.join(SAMPLES, 'ornek_gunluk_sevk_listesi.csv'));
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  const bad = await upload('depo', path.join(__dirname, '..', 'ornek', 'hatali_kolon_ornegi.xlsx'));
+  const bad = await upload('depo', path.join(SAMPLES, 'hatali_kolon_ornegi.xlsx'));
   assert.equal(bad.status, 422);
   assert.match(bad.body.error, /Zorunlu kolon/);
   const wrongType = await upload('depo', path.join(__dirname, '..', 'package.json'), 'liste.pdf');
