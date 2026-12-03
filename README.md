@@ -65,6 +65,27 @@ eski ürünler eski yöntemle çalışmaya devam eder). Yeni tablolar: `parts`, 
 
 ---
 
+## Sunucuya Kurulum (Ubuntu VPS, 7/24)
+
+1. Ubuntu 24.04 (veya 22.04) sunucu kiralayın — 2 GB RAM yeterli. Sunucunun IP adresini ve root şifresini alın.
+2. Alan adı panelinde (Natro → DNS) **A kaydı** ekleyin: ad `mes`, değer = sunucu IP'si.
+3. GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained token**:
+   yalnızca `mobilya-mes` deposu, izin **Contents: Read-only**. Token'ı kopyalayın.
+4. Windows PowerShell'den sunucuya bağlanın: `ssh root@SUNUCU_IP`
+5. Kurulum betiğini indirip çalıştırın (token sorulduğunda yapıştırın):
+   ```bash
+   curl -fsSL -H "Authorization: Bearer TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/bagaxhome/mobilya-mes/contents/deploy/kurulum.sh -o kurulum.sh && bash kurulum.sh mes.siteniz.com "Firma Adı"
+   ```
+Betik Node.js 22, uygulamayı (systemd servisi `mobilya-mes`), nginx, ücretsiz SSL, güvenlik duvarı ve **her gece yedek**
+(`/var/backups/mobilya-mes`, 30 gün) kurar. Veri: `/var/lib/mobilya-mes/mes.db`.
+
+- **Güncelleme** (depoya yeni sürüm gönderildikten sonra): `sudo bash /opt/mobilya-mes/deploy/guncelle.sh` — önce yedek alır.
+- **Bilgisayardaki veriyi sunucuya taşıma:** bilgisayarda programı kapatın, `data` klasöründeki `mes.db*` dosyalarını
+  `scp` ile `/var/lib/mobilya-mes/` içine kopyalayın, `chown mes:mes /var/lib/mobilya-mes/*` ve `systemctl restart mobilya-mes`.
+- **Kayıtlar:** `journalctl -u mobilya-mes -f`
+
+---
+
 ## 1. Sistem Mimarisi ve Veritabanı Şeması
 
 ### 1.1 Mimari
