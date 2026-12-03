@@ -453,8 +453,41 @@ function pipelineByProduct(db, productId) {
   return out;
 }
 
+/**
+ * HAREKET LİSTESİ — İŞ EMRİ BAZINDA
+ * İstasyonda bir iş emri kapatılınca her parça için ayrı kayıt yazılır (parça takibi için).
+ * Ekranda ise bunlar iş emri başına TEK satırda toplanır: aynı iş emri + istasyon + işlem + neden +
+ * kullanıcı + dakika olan parça kayıtları birleşir, parçalar satırın içinde liste olarak gösterilir.
+ * İş emri kapatılırken otomatik yazılan "Başlatıldı" satırları, aynı dakikada "Tamamlandı" varsa gizlenir.
+ * Girdi: id'ye göre azalan sıralı station_logs satırları. Çıktı: aynı sırada gruplanmış satırlar.
+ */
+function groupLogs(logs, limit = Infinity) {
+  const groups = new Map();
+  const out = [];
+  for (const l of logs) {
+    const m = /^Parça (\S+)(?: — ([\s\S]*))?$/.exec(l.note || '');
+    if (!m || !l.work_order_id) { out.push({ ...l, parts: null }); continue; }
+    const minute = String(l.created_at || '').slice(0, 16);
+    const key = [l.work_order_id, l.station_code, l.action, l.reason || '', l.user_id ?? '', minute].join('|');
+    let g = groups.get(key);
+    if (!g) {
+      g = { ...l, qty: 0, note: null, parts: [], notes: [], _minute: minute };
+      groups.set(key, g); out.push(g);
+    }
+    const prev = g.parts.find(p => p.part_code === m[1]);
+    if (prev) prev.qty += l.qty || 0; else g.parts.push({ part_code: m[1], qty: l.qty || 0 });
+    g.qty += l.qty || 0;
+    if (m[2] && !g.notes.includes(m[2])) g.notes.push(m[2]);
+  }
+  const closed = new Set(out.filter(g => g.parts && g.action === 'TAMAMLA').map(g => `${g.work_order_id}|${g.station_code}|${g._minute}`));
+  return out
+    .filter(g => !(g.parts && g.action === 'BASLAT' && closed.has(`${g.work_order_id}|${g.station_code}|${g._minute}`)))
+    .slice(0, limit)
+    .map(({ _minute, notes, ...g }) => (g.parts ? { ...g, part_count: g.parts.length, note: notes.join(' — ') || null } : g));
+}
+
 const round = n => Math.round(n * 10000) / 10000;
 const fmt = n => n.toLocaleString('tr-TR', { maximumFractionDigits: 2 });
 
 module.exports = { stationJobs, startStationJob, completeStationJob, createWorkOrder, startStep, completeStep, cancelWorkOrder, addExtraParts, setStationStatus, stationQueue, pipelineByProduct,
-  withFlow, stepsOf, getWo, kitStatus, unitStages, edgeText, SCRAP_REASONS };
+  withFlow, stepsOf, getWo, groupLogs, kitStatus, unitStages, edgeText, SCRAP_REASONS };

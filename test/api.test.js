@@ -274,11 +274,39 @@ test('istasyonda iş emri ÜRÜN olarak tek kart düşer; ürün adedi parçalar
   const wo = (await call('admin', 'GET', `/api/work-orders/${id}`)).body;
   const yanStep = wo.steps.find(s => s.part_code === 'ELIT-YAN-BYZ' && s.station_code === 'EBATLAMA');
   assert.equal(yanStep.qty_done, 7); assert.equal(yanStep.qty_scrap, 1);
-  assert.ok(wo.logs.some(l => l.action === 'FIRE' && /ELIT-YAN-BYZ/.test(l.note) && /sol yan çizildi/.test(l.note)), 'fire kaydında parça ve açıklama yazmalı');
+  assert.ok(wo.logs.some(l => l.action === 'FIRE' && l.parts?.some(x => x.part_code === 'ELIT-YAN-BYZ' && x.qty === 1) && /sol yan çizildi/.test(l.note)), 'fire kaydında parça ve açıklama yazmalı');
   // ebatlamada bu iş emri için iş kalmadı; bantlamada tek kart olarak görünür
   q = (await call('ebatlama', 'GET', '/api/stations/EBATLAMA/queue')).body;
   assert.ok(!q.jobs.some(j => j.wo_id === id));
   const bq = (await call('bantlama', 'GET', '/api/stations/BANTLAMA/queue')).body;
   assert.equal(bq.jobs.filter(j => j.wo_id === id).length, 1);
   assert.equal(bq.jobs.find(j => j.wo_id === id).ready_sets, 3, 'yan parçadaki fire yüzünden bantlamada 3 tam set var');
+});
+
+test('tek iş emri: ürünün bütün parçaları bir iş emrinde; hareketler parça parça değil iş emri başına tek satır', async () => {
+  const p = (await call('admin', 'GET', '/api/products')).body.find(x => x.sku === 'DL-LARA-2K-BYZ');
+  const before = (await call('admin', 'GET', '/api/work-orders')).body.length;
+  const { body: { id } } = await call('planlama', 'POST', '/api/work-orders', { product_id: p.id, qty: 2, priority: 1 });
+  const list = (await call('admin', 'GET', '/api/work-orders')).body;
+  assert.equal(list.length, before + 1, 'parça sayısı kadar değil, yalnız 1 iş emri açılmalı');
+  const wo0 = list.find(w => w.id === id);
+  assert.ok(wo0.part_count > 1, 'parçalar bu iş emrinin altında');
+  // panelde "iş emri" sayısı parça adımı değil iş emri sayısıdır
+  const before2 = (await call('admin', 'GET', '/api/dashboard')).body.stations.find(s => s.code === 'EBATLAMA').jobs;
+  const openAtEbat = (await call('ebatlama', 'GET', '/api/stations/EBATLAMA/queue')).body.jobs.length;
+  assert.equal(before2, openAtEbat);
+  // ebatlamada iş emrini tek seferde kapat
+  const job = (await call('ebatlama', 'GET', '/api/stations/EBATLAMA/queue')).body.jobs.find(j => j.wo_id === id);
+  const lines = job.parts.map(x => ({ step_id: x.step_id, qty_done: x.pending }));
+  assert.equal((await call('ebatlama', 'POST', `/api/work-orders/${id}/station/EBATLAMA/complete`, { lines })).status, 200);
+  const mine = l => l.wo_no === wo0.wo_no && l.station_code === 'EBATLAMA';
+  const sq = (await call('ebatlama', 'GET', '/api/stations/EBATLAMA/queue')).body.logs.filter(mine);
+  assert.equal(sq.length, 1, 'istasyon hareketlerinde bu iş emri tek satır: ' + JSON.stringify(sq.map(l => l.action)));
+  assert.equal(sq[0].action, 'TAMAMLA');
+  assert.equal(sq[0].part_count, job.parts.length);
+  assert.equal(sq[0].qty, lines.reduce((a, l) => a + l.qty_done, 0));
+  const wl = (await call('admin', 'GET', `/api/work-orders/${id}`)).body.logs.filter(l => l.station_code === 'EBATLAMA');
+  assert.equal(wl.length, 1);
+  const dl = (await call('admin', 'GET', '/api/dashboard')).body.recentLogs.filter(mine);
+  assert.equal(dl.length, 1);
 });

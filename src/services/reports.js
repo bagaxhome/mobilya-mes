@@ -8,7 +8,7 @@ const PDFDocument = require('pdfkit');
 const { buildWorkbook } = require('./excel');
 const { STAGE_LABELS } = require('./reconcile');
 const { stockSummary } = require('./warehouse');
-const { withFlow, stepsOf } = require('./production');
+const { withFlow, stepsOf, groupLogs } = require('./production');
 
 const TZ = 'Europe/Istanbul';
 const FONT = path.join(__dirname, '..', '..', 'assets', 'fonts', 'DejaVuSans.ttf');
@@ -40,9 +40,14 @@ function dashboard(db) {
   const stations = db.prepare('SELECT * FROM stations ORDER BY seq').all();
   const openWos = db.prepare(`SELECT w.*, p.sku FROM work_orders w JOIN products p ON p.id=w.product_id WHERE w.status IN ('PLANLANDI','URETIMDE')`).all();
   const load = Object.fromEntries(stations.map(s => [s.code, { pending: 0, jobs: 0, in_progress: 0 }]));
+  const seen = new Set(), seenRun = new Set();   // "İş" = iş emri sayısı (parça adımı sayısı değil)
   for (const wo of openWos) {
     for (const s of withFlow(wo, stepsOf(db, wo.id))) {
-      if (s.pending > 0) { load[s.station_code].pending += s.pending; load[s.station_code].jobs++; if (s.started_at) load[s.station_code].in_progress++; }
+      if (s.pending <= 0) continue;
+      const L = load[s.station_code], k = `${wo.id}|${s.station_code}`;
+      L.pending += s.pending;
+      if (!seen.has(k)) { seen.add(k); L.jobs++; }
+      if (s.started_at && !seenRun.has(k)) { seenRun.add(k); L.in_progress++; }
     }
   }
   const today = db.prepare(`SELECT station_code, action, SUM(qty) q FROM station_logs WHERE created_at>=? AND action IN ('TAMAMLA','FIRE') GROUP BY station_code, action`).all(t0);
@@ -92,9 +97,9 @@ function dashboard(db) {
       shipped: db.prepare('SELECT COUNT(*) c FROM fg_units WHERE shipped_at>=? AND shipped_at<?').get(a, b).c,
     });
   }
-  const recentLogs = db.prepare(`SELECT l.*, u.full_name, w.wo_no FROM station_logs l LEFT JOIN users u ON u.id=l.user_id
-    LEFT JOIN work_orders w ON w.id=l.work_order_id ORDER BY l.id DESC LIMIT 12`).all();
-  return { kpi, stations: stationRows, bottleneck, lowMaterials, lastRec, criticalShortages, trend, recentLogs };
+  const recentLogs = db.prepare(`SELECT l.*, u.full_name, w.wo_no, p.sku FROM station_logs l LEFT JOIN users u ON u.id=l.user_id
+    LEFT JOIN work_orders w ON w.id=l.work_order_id LEFT JOIN products p ON p.id=w.product_id ORDER BY l.id DESC LIMIT 300`).all();
+  return { kpi, stations: stationRows, bottleneck, lowMaterials, lastRec, criticalShortages, trend, recentLogs: groupLogs(recentLogs, 12) };
 }
 
 // ---------------- MUTABAKAT DIŞA AKTARIM ----------------

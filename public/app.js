@@ -237,7 +237,7 @@ async function pagePanel(view) {
     </div>
     <div class="grid g2">
       <div class="card"><h3>İstasyon Yükü & Darboğaz</h3>
-        <table><thead><tr><th>İstasyon</th><th>Durum</th><th class="num">Bekleyen (parça/set)</th><th class="num">İş</th><th>Yük / Vardiya kap.</th><th class="num">Bugün</th><th class="num">Fire</th></tr></thead><tbody>
+        <table><thead><tr><th>İstasyon</th><th>Durum</th><th class="num">Bekleyen (parça/set)</th><th class="num">İş emri</th><th>Yük / Vardiya kap.</th><th class="num">Bugün</th><th class="num">Fire</th></tr></thead><tbody>
         ${d.stations.map(s => `<tr><td><a href="#/istasyon/${s.code}">${esc(s.name)}</a>${d.bottleneck && d.bottleneck.code === s.code && s.pending ? ' <span class="badge b-bad">DARBOĞAZ</span>' : ''}</td>
           <td>${badge('station', s.status)}${s.status_note ? `<div class="small muted">${esc(s.status_note)}</div>` : ''}</td>
           <td class="num">${s.pending}</td><td class="num">${s.jobs}</td>
@@ -270,9 +270,16 @@ async function pagePanel(view) {
   S.timer = setInterval(() => { if (!$('#modalRoot').children.length) load().catch(() => {}); }, 30000);
 }
 const kpi = (l, v, cls = '', sub = '') => `<div class="kpi ${cls}"><div class="v">${esc(v)}</div><div class="l">${esc(l)}${sub ? ` · ${esc(sub)}` : ''}</div></div>`;
-const logTable = logs => `<div class="table-wrap"><table><thead><tr><th>Zaman</th><th>İstasyon</th><th>İş Emri</th><th>İşlem</th><th class="num">Adet</th><th>Neden / Not</th><th>Kullanıcı</th></tr></thead><tbody>
-  ${logs.map(l => `<tr><td class="nowrap">${fmtDT(l.created_at)}</td><td>${esc(stName(l.station_code))}</td><td class="mono">${esc(l.wo_no || '-')}</td><td>${badge('log', l.action)}</td>
-  <td class="num">${l.qty || ''}</td><td>${esc([l.reason, l.note].filter(Boolean).join(' — '))}</td><td>${esc(l.full_name || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Kayıt yok</td></tr>'}</tbody></table></div>`;
+/** Hareket tablosu. Sunucu parça kayıtlarını iş emri başına tek satırda toplar; parçalar satırın içinde açılır liste olarak görünür. */
+const logPartsCell = l => {
+  const extra = [l.reason, l.note].filter(Boolean).map(esc).join(' — ');
+  if (!l.parts) return extra;
+  return `<details><summary><b>${l.part_count} parça çeşidi</b>${extra ? ` — ${extra}` : ''}</summary>
+    <div class="small">${l.parts.map(p => `${esc(p.part_code)}: <b>${p.qty}</b>`).join('<br>')}</div></details>`;
+};
+const logTable = logs => `<div class="table-wrap"><table><thead><tr><th>Zaman</th><th>İstasyon</th><th>İş Emri</th><th>İşlem</th><th class="num">Adet</th><th>Parçalar / Neden / Not</th><th>Kullanıcı</th></tr></thead><tbody>
+  ${logs.map(l => `<tr><td class="nowrap">${fmtDT(l.created_at)}</td><td>${esc(stName(l.station_code))}</td><td class="mono">${esc(l.wo_no || '-')}${l.sku ? `<div class="small muted">${esc(l.sku)}</div>` : ''}</td><td>${badge('log', l.action)}</td>
+  <td class="num">${l.qty || ''}${l.parts ? '<div class="small muted">parça</div>' : ''}</td><td>${logPartsCell(l)}</td><td>${esc(l.full_name || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Kayıt yok</td></tr>'}</tbody></table></div>`;
 
 // ============ İŞ EMRİ TALEPLERİ ============
 const REQ_ST = { ONAY_BEKLIYOR: ['Onay bekliyor', 'b-warn'], ONAYLANDI: ['Onaylandı', 'b-ok'], REDDEDILDI: ['Reddedildi', 'b-bad'], IPTAL: ['Geri çekildi', ''] };
@@ -373,7 +380,7 @@ async function newWorkOrder(onDone, preset = {}) {
     <label>Öncelik<select name="priority"><option value="1">Acil</option><option value="2">Yüksek</option><option value="3" selected>Normal</option><option value="4">Düşük</option></select></label>
     <label>Termin<input name="due_date" type="date" value="${esc(preset.due_date || '')}"></label>
     <label class="full">Not<input name="notes" value="${esc(preset.notes || '')}" placeholder="Opsiyonel"></label></div>
-    <p class="small muted">İş emri, ürün kartındaki her parça için parçanın kendi rotasına göre ayrı istasyon adımları oluşturur. Paketleme, tüm parçalar tamamlandıkça set set yapılır.</p>`,
+    <p class="small muted">Tek iş emri açılır; ürünün <b>tüm parçaları</b> bu iş emrinin altında liste olarak görünür. İstasyonlarda da ürün olarak tek kart düşer. Paketleme, tüm parçalar tamamlandıkça set set yapılır.</p>`,
   { buttons: [{ text: 'Vazgeç' }, { text: 'İş Emri Oluştur', cls: 'pri', onClick: async r => {
     const f = formData(r); const p = products.find(x => x.sku.toLocaleUpperCase('tr') === f.product.trim().toLocaleUpperCase('tr'));
     if (!p) throw new Error('Ürün bulunamadı. Listeden bir ürün kodu seçin.');

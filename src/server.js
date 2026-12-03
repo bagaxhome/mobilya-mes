@@ -245,7 +245,7 @@ function createApp(db, { factory = process.env.FABRIKA_ADI || '[FABRİKA ADI]' }
     wo.steps = prod.withFlow(wo, prod.stepsOf(db, wo.id));
     wo.kit = prod.kitStatus(wo.steps);
     wo.stages = prod.unitStages(db, wo, wo.steps);
-    wo.logs = db.prepare(`SELECT l.*, u.full_name FROM station_logs l LEFT JOIN users u ON u.id=l.user_id WHERE work_order_id=? ORDER BY l.id DESC`).all(wo.id);
+    wo.logs = prod.groupLogs(db.prepare(`SELECT l.*, u.full_name FROM station_logs l LEFT JOIN users u ON u.id=l.user_id WHERE work_order_id=? ORDER BY l.id DESC`).all(wo.id));
     wo.units = db.prepare(`SELECT u.barcode, u.status, u.location_code, u.packed_at, u.shipped_at, o.order_no, o.customer_name FROM fg_units u
       LEFT JOIN order_lines l ON l.id=u.order_line_id LEFT JOIN orders o ON o.id=l.order_id WHERE u.work_order_id=? ORDER BY u.id`).all(wo.id);
     wo.materials = db.prepare(`SELECT m.code, m.name, m.unit, mv.station_code, -SUM(mv.qty) qty FROM material_movements mv JOIN materials m ON m.id=mv.material_id
@@ -277,9 +277,9 @@ function createApp(db, { factory = process.env.FABRIKA_ADI || '[FABRİKA ADI]' }
     if (!st) throw new AppError('İstasyon bulunamadı.', 404);
     const t0 = rp.todayStartIso();
     const today = db.prepare(`SELECT action, SUM(qty) q FROM station_logs WHERE station_code=? AND created_at>=? GROUP BY action`).all(st.code, t0);
-    const logs = db.prepare(`SELECT l.*, w.wo_no, u.full_name FROM station_logs l LEFT JOIN work_orders w ON w.id=l.work_order_id
-      LEFT JOIN users u ON u.id=l.user_id WHERE l.station_code=? ORDER BY l.id DESC LIMIT 25`).all(st.code);
-    res.json({ station: st, ...prod.stationQueue(db, st.code), ...prod.stationJobs(db, st.code), logs,
+    const logs = db.prepare(`SELECT l.*, w.wo_no, p.sku, u.full_name FROM station_logs l LEFT JOIN work_orders w ON w.id=l.work_order_id
+      LEFT JOIN products p ON p.id=w.product_id LEFT JOIN users u ON u.id=l.user_id WHERE l.station_code=? ORDER BY l.id DESC LIMIT 400`).all(st.code);
+    res.json({ station: st, ...prod.stationQueue(db, st.code), ...prod.stationJobs(db, st.code), logs: prod.groupLogs(logs, 25),
       today: { done: today.find(t => t.action === 'TAMAMLA')?.q || 0, scrap: today.find(t => t.action === 'FIRE')?.q || 0 } });
   });
   app.post('/api/stations/:code/status', stationGuard, (req, res) => { prod.setStationStatus(db, req.user, req.params.code, req.body.status, req.body.note); res.json({ ok: true }); });
