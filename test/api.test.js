@@ -310,3 +310,99 @@ test('tek iş emri: ürünün bütün parçaları bir iş emrinde; hareketler pa
   const dl = (await call('admin', 'GET', '/api/dashboard')).body.recentLogs.filter(mine);
   assert.equal(dl.length, 1);
 });
+
+test('personel: bölüm listesi, makineye atama, makine başında kim var', async () => {
+  const deps = (await call('admin', 'GET', '/api/departments')).body;
+  for (const c of ['EBATLAMA', 'BANTLAMA', 'CNC', 'PAKETLEME', 'DEPO', 'PLANLAMA', 'IDARI']) assert.ok(deps.find(d => d.code === c), c);
+  // Örnek veride her istasyonun makinesi ve başındaki personel var
+  const machines = (await call('ebatlama', 'GET', '/api/machines')).body;
+  const ebt = machines.find(m => m.code === 'EBT-01');
+  assert.deepEqual(ebt.operators.map(o => o.full_name).sort(), ['Ali Koç', 'Mehmet Yılmaz']);
+  // Operatör personel listesini ve devamsızlığı göremez/değiştiremez
+  assert.equal((await call('ebatlama', 'GET', '/api/personnel')).status, 403);
+  assert.equal((await call('ebatlama', 'POST', '/api/attendance', { date: '2026-12-01', entries: [{ personnel_id: 1, status: 'GELDI' }] })).status, 403);
+  assert.equal((await call('depo', 'POST', '/api/personnel', { full_name: 'X', department_code: 'DEPO' })).status, 403);
+
+  // Yeni bölüm + makine + personel
+  assert.equal((await call('admin', 'POST', '/api/departments', { code: 'Montaj', name: 'Montaj' })).status, 200);
+  const m = await call('planlama', 'POST', '/api/machines', { code: 'mnt-01', name: 'Montaj Tezgahı', department_code: 'MONTAJ' });
+  assert.equal(m.status, 200, JSON.stringify(m.body));
+  const p1 = await call('planlama', 'POST', '/api/personnel', { full_name: '  Deniz   Yurt ', department_code: 'MONTAJ', sicil_no: 'P-100', title: 'Usta', machine_id: m.body.id });
+  assert.equal(p1.status, 200, JSON.stringify(p1.body));
+  const p2 = await call('planlama', 'POST', '/api/personnel', { full_name: 'Can Er', department_code: 'MONTAJ' });
+  assert.equal((await call('planlama', 'POST', '/api/personnel', { full_name: 'Aynı Sicil', department_code: 'MONTAJ', sicil_no: 'p-100' })).status, 400);
+  assert.equal((await call('planlama', 'POST', '/api/personnel', { full_name: '', department_code: 'MONTAJ' })).status, 400);
+  assert.equal((await call('planlama', 'POST', '/api/personnel', { full_name: 'X', department_code: 'YOK' })).status, 400);
+  let list = (await call('planlama', 'GET', '/api/personnel?department=MONTAJ')).body;
+  assert.deepEqual(list.map(p => p.full_name), ['Can Er', 'Deniz Yurt']);
+  assert.equal(list.find(p => p.id === p1.body.id).machine_code, 'MNT-01');
+  // Makine ekranından toplu atama: başında ikisi de çalışsın
+  assert.equal((await call('planlama', 'PUT', `/api/machines/${m.body.id}`, { code: 'MNT-01', name: 'Montaj Tezgahı 1', department_code: 'MONTAJ', operator_ids: [p1.body.id, p2.body.id] })).status, 200);
+  let mm = (await call('admin', 'GET', '/api/machines?department=MONTAJ')).body[0];
+  assert.equal(mm.name, 'Montaj Tezgahı 1');
+  assert.equal(mm.operators.length, 2);
+  // Personel ayrılınca (pasif) makineden düşer
+  assert.equal((await call('planlama', 'PUT', `/api/personnel/${p2.body.id}`, { full_name: 'Can Er', department_code: 'MONTAJ', machine_id: m.body.id, active: false })).status, 200);
+  mm = (await call('admin', 'GET', '/api/machines?department=MONTAJ')).body[0];
+  assert.deepEqual(mm.operators.map(o => o.full_name), ['Deniz Yurt']);
+  assert.equal((await call('admin', 'GET', '/api/personnel?department=MONTAJ&active=1')).body.length, 1);
+});
+
+test('devamsızlık: günlük işaretleme, makine başı uyarısı, tarih aralığı özeti', async () => {
+  const deps = (await call('admin', 'GET', '/api/personnel?department=CNC&active=1')).body;
+  const cnc = deps[0];
+  const d1 = '2026-11-02', d2 = '2026-11-03', d3 = '2026-11-04';
+  // Geçersiz istekler
+  assert.equal((await call('planlama', 'POST', '/api/attendance', { date: '02.11.2026', entries: [{ personnel_id: cnc.id, status: 'GELDI' }] })).status, 400);
+  assert.equal((await call('planlama', 'POST', '/api/attendance', { date: d1, entries: [{ personnel_id: cnc.id, status: 'TATIL' }] })).status, 400);
+  assert.equal((await call('planlama', 'POST', '/api/attendance', { date: d1, entries: [] })).status, 400);
+  // Günlük liste: tüm birimler, işaretlenmemiş olarak gelir
+  let day = (await call('planlama', 'GET', `/api/attendance?date=${d1}`)).body;
+  assert.ok(day.total >= 10);
+  assert.equal(day.unmarked, day.total);
+  const all = day.rows.map(r => ({ personnel_id: r.personnel_id, status: 'GELDI' }));
+  all.find(r => r.personnel_id === cnc.id).status = 'RAPORLU';
+  assert.equal((await call('planlama', 'POST', '/api/attendance', { date: d1, entries: all })).body.count, all.length);
+  day = (await call('planlama', 'GET', `/api/attendance?date=${d1}&department=CNC`)).body;
+  assert.equal(day.rows.length, 1);
+  assert.equal(day.rows[0].status, 'RAPORLU');
+  assert.equal(day.rows[0].machine_code, 'CNC-01');
+  // Aynı gün tekrar kaydedilince güncellenir (tek kayıt), boş durum kaydı siler
+  await call('admin', 'POST', '/api/attendance', { date: d2, entries: [{ personnel_id: cnc.id, status: 'GELMEDI', note: 'Haber vermedi' }] });
+  await call('admin', 'POST', '/api/attendance', { date: d3, entries: [{ personnel_id: cnc.id, status: 'GEC_GELDI' }] });
+  await call('admin', 'POST', '/api/attendance', { date: d3, entries: [{ personnel_id: cnc.id, status: 'IZINLI' }] });
+  // Makine başındaki tek kişi o gün yoksa makine "boş" görünür
+  let m = (await call('cnc', 'GET', `/api/machines?date=${d2}`)).body.find(x => x.code === 'CNC-01');
+  assert.equal(m.unattended, true);
+  assert.equal(m.operators[0].att_status, 'GELMEDI');
+  m = (await call('cnc', 'GET', `/api/machines?date=${d1}`)).body.find(x => x.code === 'EBT-01');
+  assert.equal(m.unattended, false);
+  assert.equal(m.present_count, 2);
+  // Özet
+  const sum = (await call('planlama', 'GET', `/api/attendance/summary?from=${d1}&to=${d3}&department=CNC`)).body;
+  const r = sum.rows.find(x => x.personnel_id === cnc.id);
+  assert.deepEqual([r.RAPORLU, r.GELMEDI, r.IZINLI, r.GEC_GELDI, r.marked, r.absent_days], [1, 1, 1, 0, 3, 3]);
+  assert.equal((await call('planlama', 'GET', `/api/attendance/summary?from=${d3}&to=${d1}`)).status, 400);
+  await call('admin', 'POST', '/api/attendance', { date: d3, entries: [{ personnel_id: cnc.id, status: '' }] });
+  const hist = (await call('admin', 'GET', `/api/personnel/${cnc.id}/attendance?from=${d1}&to=${d3}`)).body;
+  assert.deepEqual(hist.days.map(x => x.work_date), [d2, d1]);
+  assert.equal(hist.days[0].note, 'Haber vermedi');
+});
+
+test('mevcut veritabanı: personel tabloları eklenir, varsayılan makineler bir kez kurulur', () => {
+  const file = path.join(SAMPLES, 'eski.db');
+  let d = openDb(file);
+  // Eski sürümü taklit et: yeni tablolar ve kurulum işareti yok
+  d.exec("DROP TABLE attendance; DROP TABLE personnel; DROP TABLE machines; DROP TABLE departments; DELETE FROM counters WHERE name='KURULUM_MAKINE'");
+  d.prepare("INSERT INTO counters(name,value) VALUES ('IE-2026', 7)").run();
+  d.close();
+  d = openDb(file);
+  assert.equal(d.prepare('SELECT value FROM counters WHERE name=?').get('IE-2026').value, 7, 'mevcut veri korunur');
+  assert.equal(d.prepare('SELECT COUNT(*) c FROM machines').get().c, 4);
+  assert.equal(d.prepare('SELECT COUNT(*) c FROM departments').get().c, 7);
+  d.prepare("DELETE FROM machines WHERE code='PKT-01'").run();
+  d.close();
+  d = openDb(file);
+  assert.equal(d.prepare('SELECT COUNT(*) c FROM machines').get().c, 3, 'silinen varsayılan makine geri gelmez');
+  d.close();
+});

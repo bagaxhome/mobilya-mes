@@ -334,6 +334,50 @@ CREATE TABLE IF NOT EXISTS work_order_requests (
 );
 CREATE INDEX IF NOT EXISTS ix_req_status ON work_order_requests(status, requested_at);
 
+-- ===================== PERSONEL / MAKİNE / DEVAMSIZLIK =====================
+-- Bölüm (birim): üretim istasyonları ile aynı kodu taşır (EBATLAMA...), ayrıca DEPO, PLANLAMA, IDARI gibi birimler.
+CREATE TABLE IF NOT EXISTS departments (
+  code        TEXT PRIMARY KEY COLLATE NOCASE,
+  name        TEXT NOT NULL,
+  seq         INTEGER NOT NULL DEFAULT 100,
+  active      INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS machines (
+  id              INTEGER PRIMARY KEY,
+  code            TEXT NOT NULL UNIQUE COLLATE NOCASE,   -- ör. EBT-01
+  name            TEXT NOT NULL,                         -- ör. Panel Ebatlama Makinesi 1
+  department_code TEXT NOT NULL REFERENCES departments(code),
+  notes           TEXT,
+  active          INTEGER NOT NULL DEFAULT 1,
+  created_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS personnel (
+  id              INTEGER PRIMARY KEY,
+  sicil_no        TEXT UNIQUE COLLATE NOCASE,            -- isteğe bağlı personel/sicil numarası
+  full_name       TEXT NOT NULL,
+  department_code TEXT NOT NULL REFERENCES departments(code),
+  title           TEXT,                                  -- görev: Operatör, Usta, Yardımcı...
+  phone           TEXT,
+  machine_id      INTEGER REFERENCES machines(id),       -- başında çalıştığı makine (yoksa NULL)
+  start_date      TEXT,                                  -- işe giriş (YYYY-MM-DD)
+  notes           TEXT,
+  active          INTEGER NOT NULL DEFAULT 1,
+  created_at      TEXT NOT NULL
+);
+-- Günlük devamsızlık: personel + gün başına tek kayıt (kayıt yoksa "işaretlenmedi")
+CREATE TABLE IF NOT EXISTS attendance (
+  personnel_id INTEGER NOT NULL REFERENCES personnel(id),
+  work_date    TEXT NOT NULL,                            -- YYYY-MM-DD
+  status       TEXT NOT NULL CHECK (status IN ('GELDI','GEC_GELDI','YARIM_GUN','IZINLI','RAPORLU','GELMEDI')),
+  note         TEXT,
+  recorded_by  INTEGER REFERENCES users(id),
+  recorded_at  TEXT NOT NULL,
+  PRIMARY KEY (personnel_id, work_date)
+);
+CREATE INDEX IF NOT EXISTS ix_att_date ON attendance(work_date);
+CREATE INDEX IF NOT EXISTS ix_pers_dept ON personnel(department_code, active);
+CREATE INDEX IF NOT EXISTS ix_pers_mach ON personnel(machine_id);
+
 -- ===================== DENETİM İZİ =====================
 CREATE TABLE IF NOT EXISTS audit_log (
   id         INTEGER PRIMARY KEY,
@@ -375,6 +419,21 @@ const STATIONS = [
   ['BANTLAMA', 'Kenar Bantlama', 2, 160],
   ['CNC', 'Lazer / CNC Delik', 3, 140],
   ['PAKETLEME', 'Paketleme', 4, 180],
+];
+
+// Program içindeki birimler (istasyonlar + diğer bölümler). Kullanıcı yenilerini ekleyebilir.
+const DEPARTMENTS = [
+  ...STATIONS.map(([code, name, seq]) => [code, name, seq]),
+  ['DEPO', 'Depo & Sevkiyat', 10],
+  ['PLANLAMA', 'Üretim Planlama', 11],
+  ['IDARI', 'İdari / Yönetim', 12],
+];
+// İlk kurulumda (bir kez) üretim istasyonlarına birer makine açılır; adları sonradan değiştirilebilir.
+const DEFAULT_MACHINES = [
+  ['EBT-01', 'Panel Ebatlama Makinesi', 'EBATLAMA'],
+  ['BNT-01', 'Kenar Bantlama Makinesi', 'BANTLAMA'],
+  ['CNC-01', 'Lazer / CNC Delik Makinesi', 'CNC'],
+  ['PKT-01', 'Paketleme Hattı', 'PAKETLEME'],
 ];
 
 const POST_INDEXES = `
@@ -432,6 +491,14 @@ function openDb(file) {
   db.exec(POST_INDEXES);
   const ins = db.prepare('INSERT OR IGNORE INTO stations(code,name,seq,capacity_per_shift) VALUES (?,?,?,?)');
   for (const s of STATIONS) ins.run(...s);
+  const insD = db.prepare('INSERT OR IGNORE INTO departments(code,name,seq) VALUES (?,?,?)');
+  for (const d of DEPARTMENTS) insD.run(...d);
+  // Varsayılan makineler yalnızca bir kez eklenir (kullanıcı silse/pasif yapsa da geri gelmez)
+  if (!db.prepare("SELECT 1 FROM counters WHERE name='KURULUM_MAKINE'").get()) {
+    const insM = db.prepare('INSERT OR IGNORE INTO machines(code,name,department_code,created_at) VALUES (?,?,?,?)');
+    for (const m of DEFAULT_MACHINES) insM.run(...m, now());
+    db.prepare("INSERT INTO counters(name,value) VALUES ('KURULUM_MAKINE',1)").run();
+  }
   // Paketleme sonrası otomatik yönlendirme adresleri
   const loc = db.prepare('INSERT OR IGNORE INTO locations(code,zone,description) VALUES (?,?,?)');
   loc.run('DEPO-GIRIS', 'Mamul Depo', 'Paketlemeden gelen, rafa yerleştirilmeyi bekleyen ürünler');
@@ -450,4 +517,4 @@ function nextNo(db, prefix, pad = 6) {
 
 const now = () => new Date().toISOString();
 
-module.exports = { openDb, nextNo, now, STATIONS };
+module.exports = { openDb, nextNo, now, STATIONS, DEPARTMENTS };

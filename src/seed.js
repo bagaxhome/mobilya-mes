@@ -12,6 +12,7 @@ const prod = require('./services/production');
 const wh = require('./services/warehouse');
 const cat = require('./services/catalog');
 const ord = require('./services/orders');
+const per = require('./services/personnel');
 const { hashPassword } = require('./auth');
 
 const USERS = [
@@ -216,6 +217,25 @@ function seed(db) {
   run('MS-NOVA-120-SNM', 15, {}, { priority: 3, due: dateAdd(6) });   // planlandı, üretime girmedi
 
   db.prepare("UPDATE materials SET min_stock=150 WHERE code='HR-METAL-AYAK-72'").run();  // kritik stok örneği
+
+  // 5) Personel, makine başındakiler ve bugünkü devam durumu (örnek)
+  const mach = Object.fromEntries(db.prepare('SELECT code, id FROM machines').all().map(m => [m.code, m.id]));
+  const staff = [
+    ['P-001', 'Mehmet Yılmaz', 'EBATLAMA', 'Ebatlama Ustası', 'EBT-01', 'GELDI'],
+    ['P-002', 'Ali Koç', 'EBATLAMA', 'Yardımcı', 'EBT-01', 'GEC_GELDI'],
+    ['P-003', 'Hasan Kaya', 'BANTLAMA', 'Bantlama Ustası', 'BNT-01', 'GELDI'],
+    ['P-004', 'Veli Arslan', 'BANTLAMA', 'Yardımcı', 'BNT-01', 'RAPORLU'],
+    ['P-005', 'Emre Şahin', 'CNC', 'CNC Operatörü', 'CNC-01', 'IZINLI'],
+    ['P-006', 'Fatma Çelik', 'PAKETLEME', 'Paketleme Sorumlusu', 'PKT-01', 'GELDI'],
+    ['P-007', 'Zeynep Aydın', 'PAKETLEME', 'Paketleme Elemanı', 'PKT-01', 'GELDI'],
+    ['P-008', 'Murat Öztürk', 'DEPO', 'Depo Sorumlusu', null, 'GELDI'],
+    ['P-009', 'Kemal Doğan', 'DEPO', 'Forklift Operatörü', null, 'GELMEDI'],
+    ['P-010', 'Ayşe Demir', 'PLANLAMA', 'Üretim Planlama', null, 'GELDI'],
+  ];
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
+  const entries = staff.map(([sicil_no, full_name, department_code, title, m, status]) => ({
+    personnel_id: per.savePersonnel(db, u.admin, { sicil_no, full_name, department_code, title, machine_id: m ? mach[m] : null }), status }));
+  per.saveAttendance(db, u.admin, { date: today, entries });
 }
 
 function dateAdd(days) { return new Date(Date.now() + days * 864e5).toISOString().slice(0, 10); }
