@@ -480,14 +480,14 @@ function productJobCard(j, ready) {
     <div class="row"><span class="t mono">${esc(j.wo_no)}</span>${prio(j.priority)}${j.started ? '<span class="badge b-pri">Devam ediyor</span>' : ''}<span class="spacer"></span>
       <span class="small muted">Termin: ${fmtD(j.due_date) || '-'}</span></div>
     <div style="font-size:22px;margin:4px 0"><b>${esc(j.sku)}</b> × ${j.wo_qty}</div><div class="small muted">${esc(j.product_name)}</div>
-    ${ready ? `<button class="${j.started ? 'ok' : 'pri'} big" data-wopen="${j.wo_id}" style="width:100%;margin-top:6px">📂 İş Emrini Aç</button>`
+    ${ready ? `<button class="pri big" data-wopen="${j.wo_id}" style="width:100%;margin-top:6px">📂 İş Emrini Aç</button>`
     : `<div class="small muted">Önceki istasyonda — buraya gelince açılabilir.</div>`}
   </div>`;
 }
 
 /**
- * İstasyonda iş emri penceresi: ürünün parçaları ve adetleri listelenir.
- * Fire varsa usta parçaya tıklar, fire adedini ve açıklamayı yazar (parça sayısı otomatik eksilir), sonra iş emrini kapatır.
+ * İstasyonda iş emri penceresi: iş emrine tek tıklanınca ürünün TÜM parçaları tek listede görünür.
+ * Hatalı parça varsa usta satırın karşısındaki "Hata" kutusundan hatayı seçer (adet 1 gelir, değiştirilebilir) ve iş emrini kapatır.
  */
 function productCompleteDialog(j, code, onDone) {
   if (!j) return;
@@ -497,52 +497,40 @@ function productCompleteDialog(j, code, onDone) {
   const waiting = j.parts.filter(p => p.pending === 0 && p.upstream > 0);
   const { root } = modal(`${j.wo_no} — ${j.sku} × ${j.wo_qty}`, `
     <div class="row"><b style="font-size:16px">${esc(j.product_name)}</b>${prio(j.priority)}<span class="muted small">${stName(code)} · Termin: ${fmtD(j.due_date) || '-'}</span></div>
-    <p class="small muted" style="margin:8px 0">Fire çıkan parçanın üzerine tıklayın, fire adedini ve açıklamayı yazın. Parça sayısı otomatik eksilir.</p>
-    <table><thead><tr><th>Parça</th><th class="num">Ürün başına</th><th class="num">Gelen</th><th class="num">Fire</th><th class="num">Tamamlanan</th></tr></thead><tbody>
-    ${rows.map(p => `<tr class="prow" data-step="${p.step_id}" data-pend="${p.pending}" style="cursor:pointer" title="Fire bildirmek için tıklayın">
+    <p class="small muted" style="margin:8px 0">Hatalı parça varsa satırın karşısından hatayı seçin, sonra iş emrini kapatın.</p>
+    <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>Parça</th><th class="num">Adet</th><th>Hata</th><th class="num">Hatalı adet</th><th>Açıklama</th><th class="num">Sağlam</th></tr></thead><tbody>
+    ${rows.map(p => `<tr class="prow" data-step="${p.step_id}" data-pend="${p.pending}">
         <td><b>${esc(p.part_name || p.part_code || 'Ürün')}</b><div class="small muted">${info(p)}</div></td>
-        <td class="num">${p.part_qty}</td><td class="num">${p.pending}</td><td class="num" data-fire>—</td><td class="num" data-net><b>${p.pending}</b></td></tr>
-      <tr class="frow" data-for="${p.step_id}" hidden style="background:#fff5f4"><td colspan="5"><div class="form">
-        <label>Fire adedi<input type="number" min="0" max="${p.pending}" value="1" data-fq></label>
-        <label>Fire nedeni<select data-fr>${reasons}</select></label>
-        <label class="full"><span class="req">Açıklama</span><input data-fn placeholder="ör. kenar kırıldı, ölçü hatalı kesildi"></label>
-        <div class="full row"><button type="button" class="link" data-fdel>Fireyi kaldır</button></div></div></td></tr>`).join('')}
-    </tbody></table>
+        <td class="num" style="font-size:16px"><b>${p.pending}</b></td>
+        <td><select data-fr><option value="">Hata yok</option>${reasons}</select></td>
+        <td class="num"><input type="number" min="1" max="${p.pending}" value="1" data-fq style="width:70px" disabled></td>
+        <td><input data-fn placeholder="(isteğe bağlı)" style="width:100%;min-width:140px" disabled></td>
+        <td class="num" data-net style="font-size:16px"><b>${p.pending}</b></td></tr>`).join('')}
+    </tbody></table></div>
     ${waiting.length ? `<p class="small muted" style="margin-top:8px">Henüz gelmeyen parçalar: ${waiting.map(p => `${esc(p.part_name || p.part_code)} (${p.upstream})`).join(', ')}</p>` : ''}`,
   { wide: true, buttons: [{ text: 'Vazgeç' },
-    ...(j.started ? [] : [{ text: '▶ İşe Başla', cls: 'pri', onClick: async () => { await POST(`/api/work-orders/${j.wo_id}/station/${code}/start`); toast('İşe başlandı.', 'ok'); onDone(); } }]),
     { text: '✔ İş Emrini Kapat', cls: 'ok', onClick: async r => {
       const lines = $$('tr.prow', r).map(tr => {
-        const id = tr.dataset.step, pend = +tr.dataset.pend, fr = $(`tr.frow[data-for="${id}"]`, r);
-        const on = !fr.hidden;
-        const fire = on ? Math.max(0, +$('[data-fq]', fr).value || 0) : 0;
-        const note = on ? $('[data-fn]', fr).value.trim() : '';
+        const pend = +tr.dataset.pend, reason = $('[data-fr]', tr).value;
+        const fire = reason ? Math.max(0, +$('[data-fq]', tr).value || 0) : 0;
         const name = tr.cells[0].querySelector('b').textContent;
-        if (fire > pend) throw new Error(`${name}: fire (${fire}) gelen parça sayısını (${pend}) aşamaz.`);
-        if (fire && !note) throw new Error(`${name}: fire için açıklama yazın.`);
-        return { step_id: id, qty_done: pend - fire, qty_scrap: fire, scrap_reason: fire ? $('[data-fr]', fr).value : null, note: fire ? note : null };
+        if (reason && !fire) throw new Error(`${name}: hatalı adet en az 1 olmalı (hata yoksa "Hata yok" seçin).`);
+        if (fire > pend) throw new Error(`${name}: hatalı adet (${fire}) parça adedini (${pend}) aşamaz.`);
+        return { step_id: tr.dataset.step, qty_done: pend - fire, qty_scrap: fire, scrap_reason: fire ? reason : null, note: fire ? $('[data-fn]', tr).value.trim() || null : null };
       });
       const fireTotal = lines.reduce((a, l) => a + l.qty_scrap, 0);
       await POST(`/api/work-orders/${j.wo_id}/station/${code}/complete`, { lines });
-      toast(`${j.wo_no} ${stName(code)} kapatıldı${fireTotal ? ` — ${fireTotal} parça fire` : ''}.`, 'ok');
+      toast(`${j.wo_no} ${stName(code)} kapatıldı${fireTotal ? ` — ${fireTotal} hatalı parça` : ''}.`, 'ok');
       onDone();
     } }] });
   const update = tr => {
-    const fr = $(`tr.frow[data-for="${tr.dataset.step}"]`, root);
-    const fire = fr.hidden ? 0 : Math.max(0, Math.min(+tr.dataset.pend, +$('[data-fq]', fr).value || 0));
-    $('[data-fire]', tr).innerHTML = fire ? `<span class="badge b-bad">-${fire}</span>` : '—';
-    $('[data-net]', tr).innerHTML = `<b>${+tr.dataset.pend - fire}</b>`;
+    const reason = $('[data-fr]', tr).value, pend = +tr.dataset.pend;
+    $('[data-fq]', tr).disabled = !reason; $('[data-fn]', tr).disabled = !reason;
+    const fire = reason ? Math.max(0, Math.min(pend, +$('[data-fq]', tr).value || 0)) : 0;
+    $('[data-net]', tr).innerHTML = `<b>${pend - fire}</b>${fire ? ` <span class="badge b-bad">-${fire}</span>` : ''}`;
     tr.style.background = fire ? '#fdecea' : '';
   };
-  $$('tr.prow', root).forEach(tr => tr.onclick = () => {
-    const fr = $(`tr.frow[data-for="${tr.dataset.step}"]`, root);
-    fr.hidden = false; update(tr); $('[data-fn]', fr).focus();
-  });
-  $$('tr.frow', root).forEach(fr => {
-    const tr = $(`tr.prow[data-step="${fr.dataset.for}"]`, root);
-    fr.addEventListener('input', () => update(tr));
-    $('[data-fdel]', fr).onclick = () => { fr.hidden = true; update(tr); };
-  });
+  $$('tr.prow', root).forEach(tr => { tr.addEventListener('input', () => update(tr)); tr.addEventListener('change', () => update(tr)); });
 }
 
 function jobCard(j, ready) {
