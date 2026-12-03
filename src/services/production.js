@@ -402,7 +402,7 @@ function completeStationJob(db, user, woId, code, { lines = [], note = null } = 
       if (!done && !scrap) continue;
       if (scrap && !l.scrap_reason) throw new AppError(`${s.part_code || 'Parça'} ${s.part_name || ''}: fire nedeni seçilmelidir.`);
       if (!s.started_at) startStep(db, user, s.id);
-      completeStep(db, user, s.id, { qty_done: done, qty_scrap: scrap, scrap_reason: l.scrap_reason || null, note });
+      completeStep(db, user, s.id, { qty_done: done, qty_scrap: scrap, scrap_reason: l.scrap_reason || null, note: [l.note, note].filter(Boolean).join(' — ') || null });
       total += done + scrap;
       result.push({ part: s.part_code, done, scrap });
     }

@@ -456,8 +456,7 @@ async function pageStation(code) {
     <div class="card" style="margin-top:22px"><h3>Son Hareketler</h3>${logTable(d.logs)}</div>`;
     $$('[data-start]').forEach(b => b.onclick = () => act(b, () => POST(`/api/steps/${b.dataset.start}/start`), 'İş başlatıldı.').then(load).catch(() => {}));
     $$('[data-done]').forEach(b => b.onclick = () => completeDialog(d.ready.find(j => j.step_id == b.dataset.done), code, load));
-    $$('[data-wstart]').forEach(b => b.onclick = () => act(b, () => POST(`/api/work-orders/${b.dataset.wstart}/station/${code}/start`), 'İş başlatıldı.').then(load).catch(() => {}));
-    $$('[data-wdone]').forEach(b => b.onclick = () => productCompleteDialog(d.jobs.find(j => j.wo_id == b.dataset.wdone), code, load));
+    $$('[data-wopen]').forEach(el => el.onclick = e => { e.stopPropagation(); productCompleteDialog(d.jobs.find(j => j.wo_id == el.dataset.wopen), code, load); });
     $('#stStatus').onclick = () => stationStatusDialog(st, load);
     if ($('#newReq')) $('#newReq').onclick = () => newRequestDialog();
     if ($('#clr')) $('#clr').onclick = () => { filter = ''; load(); };
@@ -475,69 +474,75 @@ async function pageStation(code) {
   S.timer = setInterval(() => { if (!$('#modalRoot').children.length && document.activeElement?.id !== 'scan') load().catch(() => {}); }, 20000);
 }
 
-/** Ürün bazlı istasyon kartı: "KOM_1 × 10" — parçalar kartın içinde liste halinde. */
+/** Ürün bazlı istasyon kartı: ustanın önüne yalnızca ürün düşer (ör. "KOM_1 × 10"). Parçalar iş emri açılınca görünür. */
 function productJobCard(j, ready) {
-  const detail = p => (p.part_code ? `${dimTxt(p.length_mm, p.width_mm)}${p.edges ? ' · bant ' + esc(p.edges) : ''}${p.hole ? ' · delik ' + esc(p.hole) : ''}` : '');
-  return `<div class="job p${j.priority}" data-card="w${j.wo_id}">
+  return `<div class="job p${j.priority}" data-card="w${j.wo_id}" ${ready ? `data-wopen="${j.wo_id}" style="cursor:pointer"` : ''}>
     <div class="row"><span class="t mono">${esc(j.wo_no)}</span>${prio(j.priority)}${j.started ? '<span class="badge b-pri">Devam ediyor</span>' : ''}<span class="spacer"></span>
       <span class="small muted">Termin: ${fmtD(j.due_date) || '-'}</span></div>
-    <div style="font-size:18px"><b>${esc(j.sku)}</b> × ${j.wo_qty}</div><div class="small muted">${esc(j.product_name)}</div>
-    <details class="small" style="background:#f6f8fa;padding:6px 8px;border-radius:6px"><summary>${j.parts.length} parça çeşidi — ayrıntı</summary>
-      <table style="margin-top:4px"><tbody>${j.parts.map(p => `<tr><td>${esc(p.part_name || p.part_code || 'Ürün')}</td><td class="small muted">${detail(p)}</td><td class="num">${p.pending}${p.upstream ? ` <span class="muted">(+${p.upstream} gelecek)</span>` : ''}</td></tr>`).join('')}</tbody></table></details>
-    ${ready ? `<div class="row"><div><div class="big-num">${j.ready_sets}</div><div class="small muted">ürün hazır (set)</div></div><span class="spacer"></span>
-      <div class="small muted right">İş emri: ${j.wo_qty}<br>Bu istasyonda biten: ${j.done_sets}</div></div>
-      <div class="row">${j.started ? `<button class="ok big" data-wdone="${j.wo_id}" style="flex:1">✔ Tamamla / Fire Bildir</button>` : `<button class="pri big" data-wstart="${j.wo_id}" style="flex:1">▶ Başlat</button>`}</div>`
-    : `<div class="small muted">Parçalar önceki istasyonda — buraya gelince işlenebilir.</div>`}
+    <div style="font-size:22px;margin:4px 0"><b>${esc(j.sku)}</b> × ${j.wo_qty}</div><div class="small muted">${esc(j.product_name)}</div>
+    ${ready ? `<button class="${j.started ? 'ok' : 'pri'} big" data-wopen="${j.wo_id}" style="width:100%;margin-top:6px">📂 İş Emrini Aç</button>`
+    : `<div class="small muted">Önceki istasyonda — buraya gelince açılabilir.</div>`}
   </div>`;
 }
 
-/** Ürün bazlı tamamlama: tamamlanan ürün adedi girilir, parçalara otomatik dağıtılır; fire parça seçilerek bildirilir. */
+/**
+ * İstasyonda iş emri penceresi: ürünün parçaları ve adetleri listelenir.
+ * Fire varsa usta parçaya tıklar, fire adedini ve açıklamayı yazar (parça sayısı otomatik eksilir), sonra iş emrini kapatır.
+ */
 function productCompleteDialog(j, code, onDone) {
   if (!j) return;
   const reasons = S.meta.scrap_reasons.map(r => `<option>${esc(r)}</option>`).join('');
-  const { root } = modal(`${j.wo_no} — ${j.sku} × ${j.wo_qty} (${stName(code)})`, `
-    <div class="form"><label><span class="req">Tamamlanan ürün adedi (set)</span><input name="sets" type="number" min="0" value="${j.ready_sets}" style="font-size:22px"></label></div>
-    <div class="row" style="margin-top:6px">${[1, 5, 10].filter(n => n < j.ready_sets).map(n => `<button type="button" data-s="${n}">${n}</button>`).join('')}<button type="button" data-s="${j.ready_sets}">Hazırın tümü (${j.ready_sets})</button></div>
-    <h3 style="margin-top:14px">Fire</h3>
-    <div class="form"><label>Fire veren parça<select name="scrap_step"><option value="">— fire yok —</option>${j.parts.map(p => `<option value="${p.step_id}">${esc(p.part_name || p.part_code || 'Ürün')}${p.part_code ? ' (' + esc(p.part_code) + ')' : ''}</option>`).join('')}</select></label>
-      <label>Fire adedi (parça)<input name="scrap_qty" type="number" min="0" value="0"></label>
-      <label>Fire nedeni<select name="scrap_reason"><option value="">— seçiniz —</option>${reasons}</select></label>
-      <label class="full">Açıklama<input name="note" placeholder="ör. sol yan çizildi"></label></div>
-    <details style="margin-top:10px"><summary class="small">Parça bazında kontrol et / düzelt</summary>
-      <table style="margin-top:6px"><thead><tr><th>Parça</th><th class="num">Ürün başına</th><th class="num">Bekleyen</th><th class="num">Tamamlanan</th></tr></thead><tbody>
-      ${j.parts.map(p => `<tr data-step="${p.step_id}" data-q="${p.part_qty}" data-pend="${p.pending}"><td>${esc(p.part_name || p.part_code || 'Ürün')}</td><td class="num">${p.part_qty}</td><td class="num">${p.pending}</td>
-        <td class="num"><input name="d_${p.step_id}" type="number" min="0" max="${p.pending}" style="width:80px"></td></tr>`).join('')}</tbody></table>
-      <p class="small muted">Ürün adedi girildiğinde her parçaya "adet × ürün başına parça" kadar otomatik dağıtılır.</p></details>`,
-  { wide: true, buttons: [{ text: 'Vazgeç' }, { text: 'Kaydet', cls: 'ok', onClick: async r => {
-    const f = formData(r);
-    const sq = +f.scrap_qty || 0;
-    if (sq && !f.scrap_step) throw new Error('Fire adedi girdiniz; fire veren parçayı seçin.');
-    if (f.scrap_step && sq && !f.scrap_reason) throw new Error('Fire nedenini seçin.');
-    const lines = $$('tr[data-step]', r).map(tr => {
-      const id = tr.dataset.step, pend = +tr.dataset.pend;
-      const done = +$(`[name=d_${id}]`, tr).value || 0;
-      const scrap = f.scrap_step === id ? sq : 0;
-      if (done + scrap > pend) throw new Error(`${tr.cells[0].textContent}: tamamlanan + fire (${done + scrap}) bekleyen parçayı (${pend}) aşıyor.`);
-      return { step_id: id, qty_done: done, qty_scrap: scrap, scrap_reason: scrap ? f.scrap_reason : null };
-    });
-    if (!lines.some(l => l.qty_done || l.qty_scrap)) throw new Error('Tamamlanan ürün adedi veya fire girin.');
-    await POST(`/api/work-orders/${j.wo_id}/station/${code}/complete`, { lines, note: f.note || null });
-    toast(`Kaydedildi: ${j.sku} — ${f.sets || 0} ürün${sq ? `, ${sq} parça fire` : ''}.`, 'ok');
-    onDone();
-  } }] });
-  // Ürün adedi → parçalara dağıt (fire düşülerek)
-  const fill = () => {
-    const sets = Math.max(0, +$('[name=sets]', root).value || 0);
-    const sStep = $('[name=scrap_step]', root).value, sq = +$('[name=scrap_qty]', root).value || 0;
-    $$('tr[data-step]', root).forEach(tr => {
-      const scrap = sStep === tr.dataset.step ? sq : 0;
-      $(`[name=d_${tr.dataset.step}]`, tr).value = Math.max(0, Math.min(+tr.dataset.pend - scrap, sets * +tr.dataset.q));
-    });
+  const info = p => [p.part_code ? `${dimTxt(p.length_mm, p.width_mm)} mm` : '', p.edges ? `Bant: ${esc(p.edges)}` : '', p.hole ? `Delik: ${esc(p.hole)}` : ''].filter(Boolean).join(' · ');
+  const rows = j.parts.filter(p => p.pending > 0);
+  const waiting = j.parts.filter(p => p.pending === 0 && p.upstream > 0);
+  const { root } = modal(`${j.wo_no} — ${j.sku} × ${j.wo_qty}`, `
+    <div class="row"><b style="font-size:16px">${esc(j.product_name)}</b>${prio(j.priority)}<span class="muted small">${stName(code)} · Termin: ${fmtD(j.due_date) || '-'}</span></div>
+    <p class="small muted" style="margin:8px 0">Fire çıkan parçanın üzerine tıklayın, fire adedini ve açıklamayı yazın. Parça sayısı otomatik eksilir.</p>
+    <table><thead><tr><th>Parça</th><th class="num">Ürün başına</th><th class="num">Gelen</th><th class="num">Fire</th><th class="num">Tamamlanan</th></tr></thead><tbody>
+    ${rows.map(p => `<tr class="prow" data-step="${p.step_id}" data-pend="${p.pending}" style="cursor:pointer" title="Fire bildirmek için tıklayın">
+        <td><b>${esc(p.part_name || p.part_code || 'Ürün')}</b><div class="small muted">${info(p)}</div></td>
+        <td class="num">${p.part_qty}</td><td class="num">${p.pending}</td><td class="num" data-fire>—</td><td class="num" data-net><b>${p.pending}</b></td></tr>
+      <tr class="frow" data-for="${p.step_id}" hidden style="background:#fff5f4"><td colspan="5"><div class="form">
+        <label>Fire adedi<input type="number" min="0" max="${p.pending}" value="1" data-fq></label>
+        <label>Fire nedeni<select data-fr>${reasons}</select></label>
+        <label class="full"><span class="req">Açıklama</span><input data-fn placeholder="ör. kenar kırıldı, ölçü hatalı kesildi"></label>
+        <div class="full row"><button type="button" class="link" data-fdel>Fireyi kaldır</button></div></div></td></tr>`).join('')}
+    </tbody></table>
+    ${waiting.length ? `<p class="small muted" style="margin-top:8px">Henüz gelmeyen parçalar: ${waiting.map(p => `${esc(p.part_name || p.part_code)} (${p.upstream})`).join(', ')}</p>` : ''}`,
+  { wide: true, buttons: [{ text: 'Vazgeç' },
+    ...(j.started ? [] : [{ text: '▶ İşe Başla', cls: 'pri', onClick: async () => { await POST(`/api/work-orders/${j.wo_id}/station/${code}/start`); toast('İşe başlandı.', 'ok'); onDone(); } }]),
+    { text: '✔ İş Emrini Kapat', cls: 'ok', onClick: async r => {
+      const lines = $$('tr.prow', r).map(tr => {
+        const id = tr.dataset.step, pend = +tr.dataset.pend, fr = $(`tr.frow[data-for="${id}"]`, r);
+        const on = !fr.hidden;
+        const fire = on ? Math.max(0, +$('[data-fq]', fr).value || 0) : 0;
+        const note = on ? $('[data-fn]', fr).value.trim() : '';
+        const name = tr.cells[0].querySelector('b').textContent;
+        if (fire > pend) throw new Error(`${name}: fire (${fire}) gelen parça sayısını (${pend}) aşamaz.`);
+        if (fire && !note) throw new Error(`${name}: fire için açıklama yazın.`);
+        return { step_id: id, qty_done: pend - fire, qty_scrap: fire, scrap_reason: fire ? $('[data-fr]', fr).value : null, note: fire ? note : null };
+      });
+      const fireTotal = lines.reduce((a, l) => a + l.qty_scrap, 0);
+      await POST(`/api/work-orders/${j.wo_id}/station/${code}/complete`, { lines });
+      toast(`${j.wo_no} ${stName(code)} kapatıldı${fireTotal ? ` — ${fireTotal} parça fire` : ''}.`, 'ok');
+      onDone();
+    } }] });
+  const update = tr => {
+    const fr = $(`tr.frow[data-for="${tr.dataset.step}"]`, root);
+    const fire = fr.hidden ? 0 : Math.max(0, Math.min(+tr.dataset.pend, +$('[data-fq]', fr).value || 0));
+    $('[data-fire]', tr).innerHTML = fire ? `<span class="badge b-bad">-${fire}</span>` : '—';
+    $('[data-net]', tr).innerHTML = `<b>${+tr.dataset.pend - fire}</b>`;
+    tr.style.background = fire ? '#fdecea' : '';
   };
-  $$('[data-s]', root).forEach(b => b.onclick = () => { $('[name=sets]', root).value = b.dataset.s; fill(); });
-  for (const n of ['sets', 'scrap_qty']) $(`[name=${n}]`, root).addEventListener('input', fill);
-  $('[name=scrap_step]', root).addEventListener('change', fill);
-  fill();
+  $$('tr.prow', root).forEach(tr => tr.onclick = () => {
+    const fr = $(`tr.frow[data-for="${tr.dataset.step}"]`, root);
+    fr.hidden = false; update(tr); $('[data-fn]', fr).focus();
+  });
+  $$('tr.frow', root).forEach(fr => {
+    const tr = $(`tr.prow[data-step="${fr.dataset.for}"]`, root);
+    fr.addEventListener('input', () => update(tr));
+    $('[data-fdel]', fr).onclick = () => { fr.hidden = true; update(tr); };
+  });
 }
 
 function jobCard(j, ready) {
